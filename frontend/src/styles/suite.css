@@ -1,0 +1,143 @@
+@font-face {
+  font-family:Inter;src:url('../assets/fonts/inter-latin.woff2') format('woff2');
+  font-weight:100 900;font-style:normal;font-display:swap;
+}
+:root {
+  --surface-ink:#18263e;--surface-muted:#53657d;--surface-canvas:#f2f5fa;
+  --stroke:#d4deeb;--action:#284fa1;--action-hover:#1b3b80;
+  --bs-body-font-family:Inter,"Segoe UI",Arial,sans-serif;
+  --bs-body-color:var(--surface-ink);--bs-border-color:var(--stroke);
+  --bs-link-color-rgb:40,79,161;--bs-link-hover-color-rgb:23,53,119;
+}
+html body {font-family:var(--bs-body-font-family);background:var(--surface-canvas);color:var(--surface-ink)}
+body :is(.app-shell,.platform,.access-page,.hr-login,.entry,.modal,.work-page) {
+  --ink:var(--surface-ink);--brand:var(--action);--line:var(--stroke);--paper:var(--surface-canvas);
+  font-family:var(--bs-body-font-family);font-optical-sizing:auto;
+}
+body :is(button,a,input,select,textarea,summary):focus-visible {outline:3px solid #5488d9;outline-offset:3px}
+body :is(.app-shell__content,.platform,.access-page,.modal) :is(h1,h2,h3,.modal-title) {text-wrap:pretty;overflow-wrap:anywhere}
+body .app-shell__content {background:var(--surface-canvas)}
+body .app-shell__content :is(.container,.container-fluid,.work-page){width:100%;max-width:1400px;margin-inline:auto}
+body .app-shell__content > :is(.container,.container-fluid,.work-page,.ts-pro),
+body .app-shell__content :is(.hr-employee-master-container,.org-container) {padding:0;background:transparent;margin-top:0!important}
+body .app-shell__content :is(.emp-master-pro,.org-structure-pro,.attn-pro,.leave-corp,.ts-pro) {
+  --primary:var(--action);--primary-600:var(--action-hover);--border:var(--stroke);
+  --bg:transparent;--bg-elev:white;--muted:var(--surface-muted);background:transparent;
+}
+body .app-shell__content :is(.emp-header,.org-header,.ts-pro__pagehead,.work-head) {
+  align-items:center;flex-wrap:wrap;gap:14px;margin:0 0 20px;padding:0 0 16px;background:transparent;
+  border:0;border-radius:0;border-bottom:1px solid var(--stroke);box-shadow:none;
+}
+body .app-shell__content :is(h1,.emp-title,.org-title,.ts-pro__title,.container>h2,.container-fluid>h2) {
+  color:var(--surface-ink);font-weight:690;letter-spacing:-.045em;line-height:1.16;font-size:clamp(1.22rem,2vw,1.48rem);
+}
+body .app-shell__content :is(.card,.work-panel,.emp-card,.org-card,.ts-pro__card,.work-tile),
+body :is(.platform .platform-panel,.access-card,.modal-content) {
+  background:white;border:1px solid var(--stroke);border-radius:12px;
+  box-shadow:0 2px 5px #142d5008;
+}
+body .app-shell__content :is(.card-header,.emp-card__header,.org-card__header,.ts-pro__card-header) {
+  background:#f8faff;border-color:var(--stroke);color:var(--surface-ink);font-weight:650;
+}
+body .app-shell__content :is(.card-header,.d-flex.justify-content-between,.work-line) {flex-wrap:wrap;gap:.65rem}
+body .app-shell__content :is(.table-responsive,.table-wrap) {max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+body .app-shell__content table {font-size:.875rem;color:var(--surface-ink);font-variant-numeric:tabular-nums}
+body .app-shell__content table thead th {background:#eaf0f8;color:#394e6a;line-height:1.35;font-weight:650;border-color:var(--stroke);vertical-align:middle}
+body .app-shell__content table tbody td {vertical-align:middle;border-color:#e0e7f0}
+body .app-shell__content :is(.work-form,.access-row,.ops-breakdowns,.work-tiles)>*,
+body :is(.app-shell__content,.modal) .row>* {min-width:0}
+body :is(.app-shell__content,.modal,.access-page,.platform,.hr-login) :is(input,select,textarea){max-width:100%}
+body :is(.app-shell__content,.modal,.access-page,.platform,.hr-login) :is(.form-control,.form-select,label>input:not([type=checkbox],[type=radio]),label>select,.work-field textarea) {
+  border:1px solid #adbbcc;border-radius:7px;min-height:36px;color:var(--surface-ink);font-size:.875rem;background-color:white;
+}
+body :is(.modal,.app-shell__content,.access-page,.platform) :is(.form-label,.work-field>span) {font-size:.845rem;font-weight:620;color:#354962}
+body :is(.modal,.app-shell__content,.hr-login,.access-page,.platform) :is(.btn,.secondary-action,.work-link) {border-radius:7px;line-height:1.35;font-weight:610;white-space:normal}
+body :is(.modal,.app-shell__content,.hr-login) .btn-primary,
+body .access-page button,body .platform :is(form button,.platform-actions button:not(.danger-action),header>button),
+body .hr-login .hr-login__btn {
+  --bs-btn-bg:var(--action);--bs-btn-border-color:var(--action);--bs-btn-hover-bg:var(--action-hover);--bs-btn-active-bg:var(--action-hover);
+  color:white;background:var(--action);border-color:var(--action)
+}
+body :is(.modal,.app-shell__content,.hr-login) .btn-primary:hover,
+body .access-page button:hover,body .platform form button:hover {background:var(--action-hover);border-color:var(--action-hover)}
+body .app-shell__content .work-tile {color:var(--surface-ink);padding:18px 20px;border-left:3px solid #9bb3d5;transition:border-color .15s,background .15s}
+body .app-shell__content .work-tile:hover {border-color:#779fcf;background:#f8fbff}
+body .app-shell__content .home-overview .work-head {
+  background:linear-gradient(112deg,#1b3050,#304f77);color:white;padding:clamp(14px,2vw,22px);border-radius:14px;border:0;
+}
+body .home-overview .work-head h1 {color:white}body .home-overview .work-head small {color:#cedcf1;margin-bottom:.5rem}
+body .review-queue a {border-color:#9bb4d9}
+body .platform {background:var(--surface-canvas);padding:clamp(16px,4vw,44px) max(16px,calc((100vw - 1100px)/2))}
+body .platform>header {padding:clamp(17px,3vw,30px);background:#1d3454;color:white;border-radius:12px;margin-bottom:16px}
+body .platform>header small {color:#d1ddf0}
+body .platform .platform-counts button[aria-pressed=true]{color:var(--action);background:#e7eefb;border-color:#7695c0}
+body .platform-totals {padding:16px 22px;background:white;border:1px solid var(--stroke);border-radius:10px}
+body .platform-totals div {flex:1 1 115px}
+body .platform article {border-color:var(--stroke);padding-block:20px}
+body .platform article header>b {font-size:.78rem;color:#344e73;background:#edf2fb;padding:5px 10px;border-radius:20px}
+body .access-page,body .hr-login {background:linear-gradient(145deg,#e7edf7,#f8faff 70%)}
+body .hr-login__bg {background:none}
+body .access-card,body .hr-login .hr-login__card {border:1px solid var(--stroke);border-top:4px solid var(--action);border-radius:14px;background:white;box-shadow:0 14px 42px #24395613}
+body .entry {background:#f2f5fa;color:var(--surface-ink)}
+body .entry h1 {font-family:inherit;font-weight:680;letter-spacing:-.07em}
+body .entry h1 em {color:var(--action);font-style:normal;font-weight:530}
+body .entry :is(.entry-label,.entry-description,.entry-paths p), body .entry footer {color:var(--surface-muted)}
+body .entry .entry-primary,body .entry-mark i {background:#233f69}
+body .entry-visual img {border-radius:16px}
+body .entry-visual::before {background:#becde2;border-radius:16px}
+body .entry-paths h2 {font-family:inherit;font-weight:620}
+body .modal-content {max-width:100%;color:var(--surface-ink);overflow-wrap:anywhere}
+body .modal-header {padding:18px clamp(16px,3vw,26px);border-color:var(--stroke);background:#f5f8fd}
+body .modal-title {font-size:1.24rem;font-weight:670;letter-spacing:-.025em}
+body .modal-body {padding:clamp(16px,3vw,26px)}
+body .modal-footer {background:#f8faff;border-color:var(--stroke)}
+body .emp-modal .emp-modules-wrap {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:7px 12px;padding-block:4px}
+body .emp-modules-wrap .form-check {display:grid;grid-template-columns:17px minmax(0,1fr);align-items:start;gap:8px;padding:7px 9px;margin:0;border:1px solid var(--stroke);border-radius:6px;line-height:1.35}
+body .emp-modules-wrap .form-check:has(:checked) {background:#eef4fd;border-color:#aec5e7}
+body .emp-modules-wrap .form-check-input {margin:2px 0 0;float:none}
+body .emp-modules-wrap .form-check-label {font-size:.83rem;cursor:pointer}
+body .form-check-input:checked {background-color:var(--action);border-color:var(--action)}
+body .emp-modal .emp-btn-primary {min-width:8rem}
+body .app-shell .emp-master-pro .hr-employee-master-analytics-card {height:auto}
+body .app-shell .emp-master-pro .hr-employee-master-analytics-card .card-body:has(canvas) {height:260px}
+body .app-shell .emp-header__right {display:flex;gap:10px;flex-wrap:wrap}
+body .app-shell .emp-search {flex:1 1 190px;min-width:0}
+@media(max-width:575px){
+  body .app-shell__content :is(.work-page,.container,.container-fluid){padding-inline:0}
+  body :is(.modal,.app-shell__content,.hr-login,.platform,.access-page) :is(input:not([type=checkbox],[type=radio]),select,textarea){font-size:1rem}
+  body .platform-controls>label,.emp-header__right {width:100%}
+  body .emp-modal .modal-dialog {margin:.5rem}
+  body .modal .modal-dialog-scrollable .modal-body {overscroll-behavior:contain}
+  body .entry-nav {gap:8px;flex-wrap:wrap}
+  body .modal .d-flex:not(.input-group),body .app-shell__content .card-header>.d-flex {flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after {scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important}
+}
+body .emp-modal .modal-footer {padding:.7rem clamp(.8rem,3vw,1.5rem);gap:.4rem}
+body .app-shell__content,body .platform {font-size:.9rem}
+body .app-shell__content :is(.attn-container,.leave-corp,.leave-corp__container) {padding:0}
+body .app-shell__content .leave-corp {--lc-brand:var(--action);--lc-brand-700:var(--action-hover)}
+body .app-shell__content :is(.attn-header,.leave-corp__header) {background:none;box-shadow:none;border:0;border-bottom:1px solid var(--stroke);border-radius:0;padding:0 0 .75rem;gap:.6rem;align-items:center;flex-direction:row;flex-wrap:wrap;margin-bottom:1rem}
+body .app-shell__content :is(.attn-title,.leave-corp__title,.container h3:first-child),body .platform h1 {font-size:clamp(1.22rem,2vw,1.48rem);letter-spacing:-.035em;margin:0}
+body .app-shell__content :is(.btn,.work-page button,.work-link),body .platform button:not(.platform-counts button),body .app-shell__topbar button {font-size:.83rem;line-height:1.4;padding:.35rem .68rem;border-radius:6px}
+body .app-shell__content .card-body {padding:.85rem}
+body .app-shell__content .work-panel,body .platform .platform-panel {padding:clamp(12px,1.65vw,20px)}
+body .home-shortcuts .work-tiles {gap:.45rem;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr))}
+body .app-shell__content .home-shortcuts .work-tile {display:flex;align-items:center;justify-content:space-between;font-size:.86rem;font-weight:620;padding:.55rem .75rem;border:1px solid var(--stroke);border-radius:6px}
+body .home-shortcuts .work-tile span {color:var(--action)}
+body .platform h2 {font-size:1.1rem}body .platform .platform-counts strong,body .platform .platform-totals dd {font-size:1.22rem}
+body .attn-calendar :is(.attn-calendar__dow,.attn-calendar__grid) {grid-template-columns:repeat(7,minmax(0,1fr))}
+body .attn-calendar .attn-day {min-width:0;text-align:left;border:0;border-top:1px solid var(--stroke);border-right:1px solid var(--stroke);padding:.45rem;min-height:4.3rem}
+body .attn-calendar .badge {white-space:normal;overflow-wrap:anywhere}
+.attn-status-short {display:none}
+@media(max-width:700px){
+  body .attn-calendar .attn-day {padding:.2rem;min-height:3.35rem}
+  body .attn-calendar .attn-calendar__dow-cell {padding:.35rem 0;font-size:.65rem}
+  body .attn-calendar .attn-day__head {flex-direction:column;align-items:flex-start}
+  body .attn-calendar .attn-day__muted,.attn-status-long {display:none}
+  .attn-status-short {display:inline}
+  body .attn-calendar .attn-day__badge {margin-top:0}
+  body .attn-calendar .attn-day__head .badge {font-size:.58rem;padding:.13rem}
+  body .attn-pro .attn-calendar__card-body {min-height:0}
+}

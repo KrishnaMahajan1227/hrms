@@ -1,0 +1,129 @@
+/* ================================
+   Dashboard Home — Scoped (.dh)
+   ================================ */
+
+.dh {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --alt: #f7f8fa;
+  --border: #e5e7eb;          /* neutral border */
+  --text: #111827;            /* gray-900 */
+  --muted: #6b7280;           /* gray-500 */
+  --ink-subtle: #374151;      /* gray-700 subtitle */
+
+  --primary: #1d4ed8;         /* corporate blue */
+  --primary-ink: #ffffff;
+
+  --radius: 12px;
+  --shadow-1: 0 1px 2px rgba(16,24,40,.06);
+  --shadow-2: 0 10px 20px rgba(16,24,40,.08);
+
+  color: var(--text);
+  background: var(--bg);
+}
+
+/* Page wrap spacing */
+.dh__wrap {
+  padding: 16px 16px 24px;
+}
+
+/* Header */
+.dh__header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+}
+
+.dh__title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: .2px;
+  color: var(--text);
+}
+
+.dh__subtitle {
+  color: var(--muted);
+  font-size: .95rem;
+  margin-top: 2px;
+}
+
+/* Card */
+.dh__card {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-1);
+}
+
+.dh__card-title {
+  font-weight: 700;
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.dh__card-desc {
+  color: var(--muted) !important;
+  font-size: .9rem;
+}
+
+/* Leading icon (initial) */
+.dh__icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #eef2ff;              /* subtle blue-50 */
+  color: #1e3a8a;                   /* blue-900 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: .95rem;
+}
+
+/* Buttons inside dashboard (scoped) */
+.dh .dh__btn.btn,
+.dh .dh__btn {
+  background: var(--primary);
+  color: var(--primary-ink);
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  box-shadow: var(--shadow-1);
+  font-weight: 600;
+}
+
+.dh .dh__btn.btn:hover,
+.dh .dh__btn:hover {
+  filter: brightness(0.97);
+  box-shadow: var(--shadow-2);
+}
+
+/* Empty state */
+.dh__empty {
+  border: 1px dashed var(--border);
+  background: var(--alt);
+  border-radius: var(--radius);
+}
+
+.dh__empty .card-body { padding: 18px; }
+
+.dh__empty-head {
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.dh__empty-body {
+  color: var(--muted);
+  max-width: 70ch;
+}
+
+/* Responsive tweaks */
+@media (max-width: 576px) {
+  .dh__wrap { padding: 12px; }
+  .dh__header { padding-bottom: 10px; }
+}

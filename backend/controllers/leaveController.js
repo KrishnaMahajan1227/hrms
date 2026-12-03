@@ -1,0 +1,301 @@
+const WorkRequest = require('../models/WorkRequest');
+const Attendance = require('../models/Attendance');
+const { lockSchedule, requireOpenPeriod } = require('../utils/attendancePolicy');
+const mongoose = require('mongoose');
+const { managerScope, fail } = require('../utils/workforce');
+const Leave = require('../models/Leave');
+const Employee = require('../models/Employee');
+const Notification = require('../models/Notification');
+const AuditLog = require('../models/AuditLog');
+const User = require('../models/User');
+const Holiday = require('../models/Holiday');
+const { body, validationResult } = require('express-validator');
+
+/* -------------------- VALIDATION -------------------- */
+const validateLeave = [
+  body('employeeId').isMongoId().withMessage('Valid employee ID is required'),
+  body('startDate').isDate().withMessage('Valid start date is required'),
+  body('endDate').isDate().withMessage('Valid end date is required'),
+  body('reason').isString().notEmpty().withMessage('Reason is required'),
+  body('leaveType').isIn(['casual', 'sick', 'maternity', 'wfh', 'on-duty']).withMessage('Valid leave type is required'),
+];
+
+const validateLeaveStatus = [
+  body('status')
+    .isIn(['Pending', 'HR_Approved', 'Manager_Approved', 'Rejected'])
+    .withMessage('Invalid status'),
+];
+
+/* -------------------- HELPERS -------------------- */
+// Parse a "YYYY-MM-DD" (or Date) into local midnight Date (avoids UTC shift)
+const parseLocalYMD = (val) => {
+  if (val instanceof Date) {
+    const d = new Date(val.getFullYear(), val.getMonth(), val.getDate());
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  if (typeof val === 'string') {
+    const [y, m, d] = val.split('-').map(Number);
+    if (y && m && d) return new Date(y, m - 1, d, 0, 0, 0, 0);
+  }
+  const x = new Date(val);
+  return new Date(x.getFullYear(), x.getMonth(), x.getDate(), 0, 0, 0, 0);
+};
+
+const normalizeDate = (d) => parseLocalYMD(d);
+
+const getHolidaySet = async (tenantId, startDate, endDate, location = '') => {
+  const q = { tenantId, isOptional: { $ne: true }, date: { $gte: normalizeDate(startDate), $lte: normalizeDate(endDate) } };
+  const rows = await Holiday.find(q).lean();
+  const set = new Set();
+  for (const h of rows) {
+    if (h && h.date) {
+      const d = new Date(h.date);
+      d.setHours(0, 0, 0, 0);
+      if (!h.location || !location || h.location === location) {
+        set.add(d.getTime());
+      }
+    }
+  }
+  return set;
+};
+
+const calculateLeaveDays = async ({ tenantId, startDate, endDate, employeeLocation = '' }) => {
+  let current = parseLocalYMD(startDate);
+  const end = parseLocalYMD(endDate);
+
+  const holidaySet = await getHolidaySet(tenantId, current, end, employeeLocation);
+
+  let days = 0;
+  while (current <= end) {
+    const key = +current;
+    const isWeekend = current.getDay() === 0 || current.getDay() === 6;
+    const isHoliday = holidaySet.has(key);
+    if (!isWeekend && !isHoliday) days += 1;
+
+    current = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 1);
+  }
+  return days;
+};
+
+const createLeave = async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  const { tenantId, _id: userId, role } = req.user;
+  const { employeeId, reason, leaveType, halfDaySession } = req.body;
+  const startDate = parseLocalYMD(req.body.startDate);
+  const endDate = parseLocalYMD(req.body.endDate);
+  if (startDate > endDate) fail(400, 'End date must follow the start date');
+  if (['Employee','Manager'].includes(role) && String(req.user.employeeId) !== employeeId) fail(403, 'Submit only your own leave');
+  const half = req.body.isHalfDay === true;
+  if (half && (+startDate !== +endDate || !['First Half','Second Half'].includes(halfDaySession))) fail(400, 'Select one day and a half-day session');
+  const leave = await mongoose.connection.transaction(async session => {
+    const employee = await lockSchedule(tenantId, employeeId, session);
+    await requireOpenPeriod(tenantId, startDate, endDate, session);
+    const overlapping = await Leave.exists({ tenantId, employeeId, status: { $nin: ['Rejected','Withdrawn'] },
+      startDate: { $lte: endDate }, endDate: { $gte: startDate } }).session(session);
+    const optional = await WorkRequest.exists({ tenantId, employeeId, kind: 'Optional holiday', active: true,
+      date: { $gte: startDate, $lte: endDate } }).session(session);
+    if (overlapping || optional) fail(409, 'An active request already covers these dates');
+    let days = await calculateLeaveDays({ tenantId, startDate, endDate, employeeLocation: employee.location });
+    if (!days) fail(400, 'Select at least one working day');
+    if (half) days = 0.5;
+    if (!['wfh','on-duty'].includes(leaveType) && (employee.leaveBalance?.[leaveType] ?? 0) < days) fail(400, 'Insufficient leave balance');
+    const [row] = await Leave.create([{ tenantId, employeeId, startDate, endDate, reason, leaveType, status: 'Pending',
+      balanceVersion: 2, chargedDays: days, isHalfDay: half, halfDaySession: half ? halfDaySession : undefined }], { session });
+    const reviewers = await User.distinct('_id', { tenantId, role: { $in: ['Admin','HR'] }, disabled: { $ne: true } }).session(session);
+    if (reviewers.length) await Notification.insertMany(reviewers.map(id => ({ tenantId, userId: id, type: 'LeaveRequest',
+      message: employee.name + ' requested ' + days + ' day(s) of ' + leaveType, relatedId: row._id })), { session, ordered: true });
+    await AuditLog.create([{ tenantId, userId, action: 'created leave request', details: { leaveId: row._id, employeeId } }], { session });
+    return row;
+  });
+  res.status(201).json(leave);
+};
+
+/* -------------------- LIST -------------------- */
+const getLeaves = async (req, res) => {
+  const { tenantId, role, employeeId: userEmployeeId } = req.user;
+  const q = { tenantId };
+  if (role === 'Employee') q.employeeId = userEmployeeId;
+
+  const rows = await Leave.find({ $and: [q, await managerScope(req.user, true)] })
+    .populate('employeeId', 'name email department designation location')
+    .sort({ createdAt: -1 });
+
+  res.json(rows);
+};
+
+/* -------------------- UPDATE STATUS -------------------- */
+const updateLeave = async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const { tenantId, _id: actorId, role } = req.user;
+  const { id } = req.params;
+  const { status } = req.body;
+
+  const scope = await managerScope(req.user);
+  const result = await mongoose.connection.transaction(async session => {
+    const leave = await Leave.findOne({ _id: id, tenantId, ...scope }).session(session);
+    if (!leave) fail(404, 'Leave not found');
+    if (String(leave.employeeId) === String(req.user.employeeId)) fail(403, 'Another reviewer must decide your leave');
+    if (['Rejected', 'Withdrawn', 'Manager_Approved'].includes(leave.status)) fail(409, 'This leave already has a final decision');
+    if (status === 'HR_Approved' && (!['HR','Admin'].includes(role) || leave.status !== 'Pending')) fail(409, 'HR approval requires a pending request');
+    if (status === 'Manager_Approved' && (!['Manager','Admin'].includes(role) || leave.status !== 'HR_Approved')) fail(409, 'Final approval follows HR approval');
+    if (!['Rejected','Manager_Approved','HR_Approved'].includes(status)) fail(400, 'Invalid decision');
+    const employee = await lockSchedule(tenantId, leave.employeeId, session);
+    if (status !== 'Rejected') await requireOpenPeriod(tenantId, leave.startDate, leave.endDate, session);
+    if (status === 'Rejected') {
+      if (role === 'Manager' && leave.status !== 'HR_Approved') fail(409, 'Manager review follows HR review');
+      leave.decisionNote = String(req.body.decisionNote || '').trim();
+      if (!leave.decisionNote || leave.decisionNote.length > 1000) fail(400, 'Enter a rejection reason of up to 1000 characters');
+    }
+    const days = leave.chargedDays ?? await calculateLeaveDays({ tenantId, startDate: leave.startDate, endDate: leave.endDate, employeeLocation: employee.location });
+    const balance = 'leaveBalance.' + leave.leaveType;
+    // Earlier releases charged at HR approval. Honour that charge for in-flight legacy requests.
+    const previouslyCharged = leave.status === 'HR_Approved' && leave.balanceVersion !== 2;
+    if (status === 'Manager_Approved' && !previouslyCharged && !['wfh','on-duty'].includes(leave.leaveType)) {
+      const debit = await Employee.updateOne({ tenantId, _id: employee._id, [balance]: { $gte: days } },
+        { $inc: { [balance]: -days } }, { session });
+      if (!debit.matchedCount) fail(409, 'Insufficient remaining leave balance');
+    }
+    if (status === 'Rejected' && previouslyCharged) await Employee.updateOne({ _id: employee._id }, { $inc: { [balance]: days } }, { session });
+    if (status === 'Manager_Approved') {
+      const attendanceStatus = ['wfh','on-duty'].includes(leave.leaveType) ? 'Present' : leave.isHalfDay ? 'Half-Day' : 'On-Leave';
+      await Attendance.updateMany({ tenantId, employeeId: employee._id, status: 'Absent', clockIn: null,
+        date: { $gte: leave.startDate, $lte: leave.endDate } }, { $set: { status: attendanceStatus, notes: 'Auto-marked from approved leave' } }, { session });
+    }
+    if (status === 'HR_Approved') leave.hrApprover = actorId;
+    if (status === 'Manager_Approved') leave.managerApprover = actorId;
+    leave.status = status;
+    leave.balanceVersion = 2;
+    await leave.save({ session });
+    await AuditLog.create([{ tenantId, userId: actorId, action: 'updated leave status', details: { leaveId: id, status } }], { session });
+    if (employee.userId) await Notification.create([{ tenantId, userId: employee.userId, type: 'LeaveStatus',
+      message: 'Your leave request is ' + status.replaceAll('_', ' ').toLowerCase(), relatedId: leave._id }], { session });
+    return leave;
+  });
+  res.json(result);
+};
+
+/* -------------------- ANALYTICS -------------------- */
+const getLeaveAnalytics = async (req, res) => {
+  const { tenantId } = req.user;
+  const agg = await Leave.aggregate([
+    { $match: { tenantId } },
+    { $group: { _id: '$leaveType', count: { $sum: 1 } } },
+  ]);
+  res.json(agg);
+};
+
+/* -------------------- BALANCES -------------------- */
+const adjustBalance = async (req, res) => {
+  const { leaveType, remaining, previous, reason } = req.body;
+  if (!['casual','sick','maternity'].includes(leaveType) || !Number.isSafeInteger(remaining * 2) ||
+      typeof remaining !== 'number' || remaining < 0 || typeof previous !== 'number' || typeof reason !== 'string' ||
+      !reason.trim() || reason.length > 500) fail(400, 'Enter a remaining balance in half days and a reason');
+  const { tenantId, _id: userId } = req.user;
+  const employeeId = req.params.id;
+  if (String(req.user.employeeId) === employeeId) fail(403, 'Another administrator must adjust your balance');
+  await mongoose.connection.transaction(async session => {
+    const field = 'leaveBalance.' + leaveType;
+    const result = await Employee.updateOne({ tenantId, _id: employeeId, [field]: previous }, { $set: { [field]: remaining } }, { session });
+    if (!result.matchedCount) fail(409, 'This balance changed. Refresh the balances before adjusting it.');
+    await AuditLog.create([{ tenantId, userId, action: 'adjusted leave balance', details: {
+      employeeId, leaveType, previous, remaining, reason: reason.trim(),
+    } }], { session });
+  });
+  res.sendStatus(204);
+};
+
+const getLeaveBalance = async (req, res) => {
+  const { tenantId, role, employeeId: userEmployeeId } = req.user;
+  const q = { tenantId };
+  let employees;
+
+  if (['Employee','Manager'].includes(role)) {
+    employees = await Employee.find({ _id: userEmployeeId, tenantId }, 'name leaveBalance');
+  } else {
+    employees = await Employee.find(q, 'name leaveBalance');
+  }
+
+  const formatted = employees.map((e) => ({
+    employeeId: e._id,
+    name: e.name,
+    casual: e.leaveBalance?.casual ?? 0,
+    sick: e.leaveBalance?.sick ?? 0,
+    maternity: e.leaveBalance?.maternity ?? 0,
+  }));
+
+  res.json(formatted);
+};
+
+/* -------------------- NOTIFICATIONS -------------------- */
+const getNotifications = async (req, res) => {
+  const { tenantId, _id: userId } = req.user;
+
+  const q = { tenantId };
+  const hasUserIdPath = Notification?.schema?.path('userId') ? true : false;
+  if (hasUserIdPath) q.userId = userId;
+
+  const rows = await Notification.find(q).sort({ createdAt: -1 }).limit(50);
+  res.json(rows);
+};
+
+const markNotificationRead = async (req, res) => {
+  const { tenantId, _id: userId } = req.user;
+  const { id } = req.params;
+
+  const q = { _id: id, tenantId };
+  if (Notification?.schema?.path('userId')) q.userId = userId;
+
+  const row = await Notification.findOneAndUpdate(q, { $set: { read: true } }, { new: true });
+  if (!row) return res.status(404).json({ message: 'Notification not found' });
+  res.json(row);
+};
+
+/* -------------------- MY APPROVED (for attendance calendar) -------------------- */
+const listMyApproved = async (req, res) => {
+  try {
+    const { tenantId, employeeId } = req.user || {};
+    if (!tenantId || !employeeId) return res.status(401).json({ message: 'Unauthorized' });
+
+    const { from, to } = req.query || {};
+    const fromDate = from ? parseLocalYMD(from) : new Date(1900, 0, 1);
+    const toDate = to ? parseLocalYMD(to) : new Date(2999, 11, 31, 23, 59, 59, 999);
+
+    const approvedStatuses = ['Manager_Approved'];
+
+    const q = {
+      tenantId,
+      employeeId,
+      status: { $in: approvedStatuses },
+      startDate: { $lte: toDate },
+      endDate: { $gte: fromDate },
+    };
+
+    const rows = await Leave.find(q)
+      .select('startDate endDate leaveType status isHalfDay halfDaySession reason')
+      .sort({ startDate: 1 })
+      .lean();
+
+    res.json(rows);
+  } catch (e) {
+    console.error('listMyApproved error', e);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+module.exports = {
+  adjustBalance,
+  validateLeave,
+  validateLeaveStatus,
+  createLeave,
+  getLeaves,
+  updateLeave,
+  getLeaveAnalytics,
+  getLeaveBalance,
+  getNotifications,
+  markNotificationRead,
+  listMyApproved,
+};
