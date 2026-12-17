@@ -1,4 +1,4 @@
-const {passwordError}=require('../utils/password.mjs');
+const {passwordError}=require('../utils/password.js');
 require('dotenv').config({ quiet: true });
 const mongoose = require('mongoose');
 const User = require('../models/User');

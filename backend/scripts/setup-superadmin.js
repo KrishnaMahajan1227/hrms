@@ -1,4 +1,4 @@
-const {passwordError,passwordHint}=require('../utils/password.mjs');
+const {passwordError,passwordHint}=require('../utils/password.js');
 require('dotenv').config({quiet:true});
 const mongoose=require('mongoose');
 const readline=require('node:readline/promises');

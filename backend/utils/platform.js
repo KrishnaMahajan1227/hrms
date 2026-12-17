@@ -1,4 +1,4 @@
-const {passwordError}=require('../utils/password.mjs');
+const {passwordError}=require('../utils/password.js');
 const User = require('../models/User');
 const Company = require('../models/Company');
 const { randomBytes } = require('node:crypto');
@@ -14,15 +14,16 @@ const temporaryAccess = () => ({
 async function initializeCompanies() {
   const tenants = await User.distinct('tenantId',{role:{$ne:'Superadmin'}});
   for (const tenantId of tenants) {
-    await Company.updateOne({tenantId},{$setOnInsert:{name:tenantId,status:'Active'}},{upsert:true});
+    try { await Company.updateOne({tenantId},{$setOnInsert:{name:tenantId,status:'Active'}},{upsert:true}); }
+    catch (error) { if (error.code !== 11000 || !await Company.exists({tenantId})) throw error; }
   }
   const password=process.env.SUPERADMIN_INITIAL_PASSWORD;
   if (!password) return;
-  const error=passwordError(password);
-  if (error) throw new Error(error);
   const exists=await User.findOne({email:ownerEmail});
   if (exists && exists.role!=='Superadmin') throw new Error('Platform email already belongs to a different account');
   if (!exists) {
+    const error=passwordError(password);
+    if (error) throw new Error(error);
     try { await User.create({tenantId:platformTenant,name:'Krishna Mahajan',email:ownerEmail,password,mustChangePassword:true,role:'Superadmin',modules:[]}); }
     catch(e){ if(e.code!==11000 || !await User.exists({email:ownerEmail,role:'Superadmin',tenantId:platformTenant})) throw e; }
   }

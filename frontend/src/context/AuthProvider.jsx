@@ -48,7 +48,7 @@ export const AuthProvider = ({ children }) => {
     }
 
     const controller = new AbortController();
-    checkApi(controller.signal).then(()=>axios.get(`${apiBase}/api/auth/me`, { ...authHeaders(), signal:controller.signal, timeout:15000 }))
+    checkApi(controller.signal).then(()=>axios.get(`${apiBase}/api/auth/me`, { ...authHeaders(), signal:controller.signal, timeout:60000 }))
       .then((res) => {
         if (controller.signal.aborted || token !== localStorage.getItem('token')) return;
         const u = res.data?.user || {};
@@ -76,7 +76,7 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     await checkApi();
-    const res = await axios.post(`${apiBase}/api/auth/login`, { email, password });
+    const res = await axios.post(`${apiBase}/api/auth/login`, { email, password }, { timeout:60000 });
     const { token, user: u } = res.data || {};
     if (!token) throw new Error('Login failed');
 

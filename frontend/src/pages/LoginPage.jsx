@@ -25,7 +25,7 @@ const LoginPage = () => {
     try {
       await login(formData.email, formData.password);
     } catch (err) {
-      setError(err.configuration?err.message:err.response?.data?.message || err.response?.data?.errors?.[0]?.msg || (err.response ? 'Unable to sign in. Please try again.' : 'Cannot reach the HR server. Start the backend and try again.'));
+      setError(err.configuration?err.message:err.response?.data?.message || err.response?.data?.errors?.[0]?.msg || (err.response ? 'Unable to sign in. Please try again.' : 'Cannot reach the HR server. Check the connection and try again.'));
     } finally {
       setLoading(false);
     }

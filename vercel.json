@@ -4,7 +4,12 @@
     "backend": {
       "root": "backend",
       "framework": "express",
-      "entrypoint": "server.js"
+      "entrypoint": "server.js",
+      "functions": {
+        "server.js": {
+          "maxDuration": 60
+        }
+      }
     },
     "frontend": {
       "root": "frontend",

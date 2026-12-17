@@ -2,6 +2,9 @@
 const express = require('express');
 const mongoose = require('mongoose');
 mongoose.set('transactionAsyncLocalStorage', true);
+// Runtime initialization below explicitly creates collections and indexes before serving API requests.
+mongoose.set('autoIndex', false);
+mongoose.set('autoCreate', false);
 require('dotenv').config({ quiet: true, path: require('node:path').join(__dirname,'.env') });
 // The HR calendar uses Indian local dates, including in serverless functions.
 process.env.TZ = process.env.VERCEL ? 'Asia/Kolkata' : (process.env.TZ || 'Asia/Kolkata');
@@ -9,6 +12,9 @@ const cors = require('cors');
 const cron = require('node-cron');
 const { timingSafeEqual } = require('node:crypto');
 const { previousIndiaDate } = require('./utils/attendanceSchedule');
+const { createDatabaseInitializer, classify } = require('./config/runtimeDatabase');
+const RELEASE = 'hr-suite-2026.12.17';
+const PATCH = 'vercel-db-fix-2';
 
 // Routes
 const authRoutes = require('./routes/auth');
@@ -52,6 +58,11 @@ app.use('/api',(req,res,next)=>{
   next();
 }); // parse JSON bodies
 
+// Liveness is independent of MongoDB, so routing can be diagnosed even when Atlas is down.
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'running', release: RELEASE, patch: PATCH });
+});
+
 // Authenticate the scheduled endpoint before doing database work.
 app.get('/api/cron/attendance', (req, res, next) => {
   const secret = process.env.CRON_SECRET;
@@ -69,14 +80,15 @@ app.use('/api', async (_req, res, next) => {
     await ensureDatabase();
     next();
   } catch (err) {
-    console.error('Database unavailable:', err.name);
-    res.status(503).json({ message: 'HR server database unavailable', release: 'hr-suite-2026.12.17', database: 'unavailable' });
+    const safe = classify(err, 'connect');
+    res.status(503).json({ message: safe.message, code: safe.code, release: RELEASE, patch: PATCH, database: 'unavailable' });
   }
 });
 
 // ---------- Health ----------
-app.get('/api', (req, res) => {
-  res.json({ message: 'HR ERP API is running', release: 'hr-suite-2026.12.17', database: mongoose.connection.readyState===1?'connected':'unavailable' });
+app.get(['/api', '/api/ready'], (_req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ message: ready ? 'HR ERP API is running' : 'MongoDB is unavailable', release: RELEASE, patch: PATCH, database: ready ? 'connected' : 'unavailable', ...(ready ? {} : { code: 'MONGO_UNREACHABLE' }) });
 });
 
 // Vercel invokes this once a day after midnight IST. Fail closed without a secret.
@@ -149,38 +161,9 @@ app.use((err, req, res, next) => {
 });
 
 // ---------- DB & Server ----------
-let initialization;
-function ensureDatabase() {
-  if (!initialization) {
-    initialization = (async () => {
-      const uri = process.env.MONGO_URI;
-      if (!uri || (process.env.JWT_SECRET || '').length < 32) {
-        throw new Error('Set MONGO_URI and a JWT_SECRET of at least 32 characters.');
-      }
-      if (mongoose.connection.readyState !== 1) {
-        await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, maxPoolSize: 10 });
-      }
-      const hello = await mongoose.connection.db.admin().command({ hello: 1 });
-      if (!hello.setName && hello.msg !== 'isdbgrid') throw new Error('A MongoDB replica set is required for transactional approvals');
-      await Promise.all(Object.values(mongoose.models).map(model => model.init()));
-      // Upgrade the original global name index after its tenant-scoped replacement is ready.
-      for (const model of [mongoose.model('Department'), mongoose.model('Designation'), mongoose.model('Location')]) {
-        const indexes = await model.collection.indexes();
-        if (indexes.some(i => i.unique && i.name === 'tenantId_1_name_1') && indexes.some(i => i.unique && i.name === 'name_1')) {
-          try { await model.collection.dropIndex('name_1'); } catch (err) { if (err.code !== 27) throw err; }
-        }
-      }
-      await require('./utils/platform').initializeCompanies();
-      console.log('MongoDB connected');
-    })().catch(err => {
-      initialization = undefined;
-      throw err;
-    });
-  }
-  return initialization.then(() => {
-    if (mongoose.connection.readyState !== 1) throw new Error('MongoDB connection unavailable');
-  });
-}
+const { ensureDatabase } = createDatabaseInitializer({
+  mongoose, initializeCompanies: require('./utils/platform').initializeCompanies,
+});
 
 async function startLocal() {
   await ensureDatabase();
@@ -208,11 +191,8 @@ async function startLocal() {
 }
 
 function startupFailure(err) {
-  const hint = err.code === 18 ? 'MongoDB authentication failed. Check your database credentials.' :
-    err.code === 11000 ? 'An existing duplicate prevents creation of a unique index. Check your database indexes.' :
-    err.name === 'MongooseServerSelectionError' ? 'Check MONGO_URI, database availability, replica set and Atlas IP access.' :
-    err.name === 'Error' && /^(A MongoDB|Platform email|Use at |Enter a new|Set MONGO_URI)/.test(err.message) ? err.message : err.name;
-  console.error('Database startup failed:', hint);
+  const safe = classify(err, 'connect');
+  console.error('Database startup failed:', safe.code, safe.message);
   process.exit(1);
 }
 
