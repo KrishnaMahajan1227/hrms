@@ -1,6 +1,8 @@
+> **Vercel deployment:** see `DEPLOY_VERCEL.md` for the current multi-service configuration. This source package does not contain a prebuilt dist or live environment files.
+
 # HR Suite | Sidebar update
 
-This ZIP contains the matching frontend, backend, shared password validator, dependency lockfiles and production web build. It excludes live data, credentials, uploaded employee files and installed dependencies.
+This ZIP contains the matching frontend, backend, shared password validator, dependency lockfiles and frontend source (built during setup). It excludes live data, credentials, uploaded employee files and installed dependencies.
 
 ## Update on Windows
 

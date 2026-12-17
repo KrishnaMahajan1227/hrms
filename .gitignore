@@ -1,5 +1,12 @@
 node_modules/
 .env
+.env.*
+!.env.example
 *.env
 dist/
 build/
+.vercel/
+private/
+backend/uploads/*
+!backend/uploads/.gitkeep
+*.log

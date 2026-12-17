@@ -51,5 +51,5 @@ npm(frontend, ['run', 'build']);
 if (!installOnly) {
   process.chdir(backend);
   process.env.NODE_ENV = 'production';
-  require('./backend/server.js');
+  require('./backend/server.js').startLocal();
 }

@@ -1,2 +1,2 @@
 @echo off
-call "%~dp0backend\Start-HR-Suite.cmd"
+call "%~dp0START-HR.cmd"

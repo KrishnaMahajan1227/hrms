@@ -1,4 +1,5 @@
-// Local development and the packaged app both serve /api through the page origin.
+// Local development, the packaged app and Vercel Services all use same-origin /api.
+// The Vercel build explicitly clears VITE_API_URL; internal bindings are not browser URLs.
 // A separate hosted backend can explicitly opt in with an absolute HTTPS URL.
 function deploymentApi(value) {
   if (!value) return '';

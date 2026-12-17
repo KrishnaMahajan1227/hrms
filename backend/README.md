@@ -1,19 +1,21 @@
+> **Vercel deployment:** see `../DEPLOY_VERCEL.md` for the current multi-service configuration. This source package does not contain a prebuilt dist or live environment files.
+
 # HR Suite
 
 **Release hr-suite-2026.12.17** · React and Vite frontend · Express API · MongoDB
 
-The combined download contains both projects, their lockfiles, tests and the compiled interface. Keep the `backend` and `frontend` folders beside each other. If using the individual downloads, extract both to the same parent folder. Each archive already includes its named folder.
+The combined download contains both projects, their lockfiles, tests and the frontend source. Keep the `backend` and `frontend` folders beside each other. If using the individual downloads, extract both to the same parent folder. Each archive already includes its named folder.
 
 ## Run with your current accounts
 
 1. Stop the previous HR Suite backend and Vite server. Back up your database and keep your previous project intact. This release uses the project's existing company initialization and index upgrade on startup.
 2. Extract the new package to a clean folder. Copy the **previous backend/.env** to **backend/.env**. Keep your original database name and JWT secret. Restore the contents of your old **backend/uploads** there if applicable. Credentials, employee files, development databases and node_modules are excluded. Leave the new frontend configuration at its defaults.
-3. Use Node.js 22.13+ or Node.js 24 with npm and MongoDB Atlas or a MongoDB replica set. Approvals and other transactions need replica set support. The first dependency install requires internet access.
-4. On Windows, double-click **Start-HR-Suite.cmd** in the combined folder, or **backend/Start-HR-Suite.cmd**. Leave the terminal open and wait for the ready message. The launcher installs backend packages on first use. On other systems or for a terminal start, run these commands from the combined folder.
+3. Use Node.js 22.20+ (22.x recommended) with npm and MongoDB Atlas or a MongoDB replica set. Approvals and other transactions need replica set support. The first dependency install requires internet access.
+4. On Windows, double-click **Start-HR-Suite.cmd** in the combined folder, or **backend/Start-HR-Suite.cmd**. Leave the terminal open and wait for the ready message. The launcher installs both services and builds the frontend on first use. On other systems or for a terminal start, run these commands from the combined folder.
 
 ```sh
+node start.cjs --install
 cd backend
-npm ci --omit=dev
 npm run configure
 npm run start:production
 ```
