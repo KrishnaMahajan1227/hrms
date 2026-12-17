@@ -1,4 +1,4 @@
-import { apiBase } from '../api';
+import { apiBase,checkApi } from '../api';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 
@@ -48,8 +48,7 @@ export const AuthProvider = ({ children }) => {
     }
 
     const controller = new AbortController();
-    axios
-      .get(`${apiBase}/api/auth/me`, { ...authHeaders(), signal:controller.signal, timeout:15000 })
+    checkApi(controller.signal).then(()=>axios.get(`${apiBase}/api/auth/me`, { ...authHeaders(), signal:controller.signal, timeout:15000 }))
       .then((res) => {
         if (controller.signal.aborted || token !== localStorage.getItem('token')) return;
         const u = res.data?.user || {};
@@ -69,13 +68,14 @@ export const AuthProvider = ({ children }) => {
           localStorage.removeItem('token');
           delete axios.defaults.headers.common.Authorization;
           setUser(null);
-        } else setConnectionError(true);
+        } else setConnectionError(error.configuration?error.message:'Reconnect to your workspace to continue.');
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [authHeaders, attempt]);
 
   const login = async (email, password) => {
+    await checkApi();
     const res = await axios.post(`${apiBase}/api/auth/login`, { email, password });
     const { token, user: u } = res.data || {};
     if (!token) throw new Error('Login failed');
@@ -111,9 +111,9 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, linkProfile:employeeId=>setUser(current=>current && {...current,employeeId}) }}>
       {connectionError ? <main className="work-page"><section className="work-panel"><h1>Connection interrupted</h1>
-        <p>Reconnect to your workspace to continue.</p><button onClick={() => {
+        <p>{connectionError}</p><button onClick={() => {
           setConnectionError(false); setLoading(true); setAttempt(n => n+1);
         }}>Retry connection</button></section></main> : children}
     </AuthContext.Provider>

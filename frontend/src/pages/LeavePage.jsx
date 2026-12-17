@@ -1,9 +1,13 @@
+import { localDay } from '../localDate.mjs';
 import { apiBase } from '../api';
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Container, Card, Table, Button, Form, Alert, Modal, Row, Col, Badge, Spinner,
+  Container, Card, Button, Form, Alert, Modal, Row, Col, Badge, Spinner,
 } from 'react-bootstrap';
 import axios from 'axios';
+import { Link, useSearchParams } from 'react-router-dom';
+import useQuietRefresh from '../components/useQuietRefresh';
+import { ViewSwitch } from '../components/PersonalView';
 import ProtectedRoute from '../components/ProtectedRoute';
 import { AuthContext } from '../context/authContext';
 
@@ -31,19 +35,25 @@ const LEAVE_TYPES = [
   { key: 'maternity', label: 'Maternity' },
 ];
 
-const STATUS_BADGE = {
-  Pending: 'secondary',
-  HR_Approved: 'info',
-  Manager_Approved: 'success',
-  Rejected: 'danger',
+const statusLabels = {
+  Pending: 'Awaiting HR',
+  HR_Approved: 'Awaiting manager',
+  Manager_Approved: 'Approved',
+  Rejected: 'Rejected',
+  Withdrawn: 'Withdrawn',
 };
+const dates = new Intl.DateTimeFormat('en-GB', { day:'numeric', month:'short', year:'numeric' });
+const period = row => dates.formatRange(new Date(row.startDate), new Date(row.endDate));
 
 export default function LeavePage() {
   const { user } = useContext(AuthContext) || {};
   const role = user?.role || '';
+  const [params,setParams] = useSearchParams();
+  const mine = role==='Employee' || params.get('view')==='mine';
   const canApproveHR = role === 'Admin' || role === 'HR';
   const canApproveManager = role === 'Admin' || role === 'Manager';
-  const isEmployee = role === 'Employee' || role === 'Manager';
+  const isEmployee = mine || role==='Manager';
+  const canListLocations = !isEmployee && canApproveHR && user.modules?.includes('OrgStructure');
 
   // core data
   const [leaves, setLeaves] = useState([]);
@@ -56,6 +66,7 @@ export default function LeavePage() {
   // ui state
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
+  const [rejecting, setRejecting] = useState(null);
   const [adjust, setAdjust] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -84,53 +95,57 @@ export default function LeavePage() {
   const filteredLeaves = useMemo(
     () =>
       (leaves || []).filter((l) => {
+        if (mine && String(l.employeeId?._id)!==String(user.employeeId)) return false;
         if (fStatus && l.status !== fStatus) return false;
         if (fType && l.leaveType !== fType) return false;
         return true;
       }),
-    [leaves, fStatus, fType]
+    [leaves, fStatus, fType, mine, user.employeeId]
   );
 
   // data loaders
-  const loadCore = async () => {
-    setLoading(true);
-    setError('');
+  const pending = useRef(null);
+  const loadCore = useCallback(async () => {
+    pending.current?.abort();
+    const request = new AbortController(); pending.current = request;
+    const config = { ...authHeaders(), signal:request.signal };
     try {
-      const [leavesRes, balancesRes] = await Promise.all([
-        axios.get(api('/api/leaves'), authHeaders()),
-        axios.get(api('/api/leaves/balance'), authHeaders()),
+      const [list,balance] = await Promise.all([
+        axios.get(api('/api/leaves'),config),axios.get(api('/api/leaves/balance'),config),
       ]);
-      setLeaves(Array.isArray(leavesRes.data) ? leavesRes.data : []);
-      setBalances(Array.isArray(balancesRes.data) ? balancesRes.data : []);
+      if (!request.signal.aborted) {setLeaves(list.data); setBalances(balance.data); setError('');}
     } catch (e) {
-      setError(e?.response?.data?.message || 'Failed to load leaves');
-    } finally {
-      setLoading(false);
-    }
-  };
+      if (!request.signal.aborted) setError(e.response?.data?.message || 'Could not update leave requests.');
+    } finally { if (!request.signal.aborted) setLoading(false); }
+  },[]);
+  useQuietRefresh(loadCore,!busy && !showApply && !adjust && !rejecting && !loading);
 
   const loadSupp = useCallback(async () => {
     try {
       if (isEmployee) {
+        if (!user.employeeId) return;
         const res = await axios.get(api('/api/employees/me'), authHeaders());
         setEmployeeMe(res.data || null);
         if (res?.data?.location) setHolidayLoc(res.data.location);
       } else {
+        setHolidayLoc('');
         const res = await axios.get(api('/api/employees'), authHeaders());
         setEmployees(Array.isArray(res.data) ? res.data : []);
       }
     } catch { /* Keep the page usable when supplemental data is unavailable. */ }
     try {
-      const res = await axios.get(api('/api/org-structure/locations'), authHeaders());
-      setLocations(Array.isArray(res.data) ? res.data : []);
+      if (canListLocations) {
+        const res = await axios.get(api('/api/org-structure/locations'), authHeaders());
+        setLocations(Array.isArray(res.data) ? res.data : []);
+      }
     } catch { /* Keep the page usable when supplemental data is unavailable. */ }
     try {
-      if (role === 'Admin' || role === 'HR') {
+      if (!mine && (role === 'Admin' || role === 'HR')) {
         const res = await axios.get(api('/api/leaves/analytics'), authHeaders());
         setAnalytics(Array.isArray(res.data) ? res.data : []);
       }
     } catch { /* Keep the page usable when supplemental data is unavailable. */ }
-  }, [isEmployee, role]);
+  }, [isEmployee, role, mine, canListLocations, user.employeeId]);
 
   const loadHolidays = useCallback(async () => {
     try {
@@ -138,8 +153,8 @@ export default function LeavePage() {
       const to = new Date();
       to.setDate(to.getDate() + 60);
       const params = [];
-      params.push(`from=${from.toISOString().slice(0, 10)}`);
-      params.push(`to=${to.toISOString().slice(0, 10)}`);
+      params.push(`from=${localDay(from)}`);
+      params.push(`to=${localDay(to)}`);
       if (holidayLoc) params.push(`location=${encodeURIComponent(holidayLoc)}`);
       const res = await axios.get(api(`/api/holidays?${params.join('&')}`), authHeaders());
       setHolidays(Array.isArray(res.data) ? res.data : []);
@@ -148,17 +163,24 @@ export default function LeavePage() {
     }
   }, [holidayLoc]);
 
-  useEffect(() => { loadCore(); }, []);
+  useEffect(() => { loadCore(); return ()=>pending.current?.abort(); }, [loadCore]);
   useEffect(() => { loadSupp(); }, [loadSupp]);
   useEffect(() => { loadHolidays(); }, [loadHolidays]);
 
   // apply
   const openApply = () => {
-    resetApplyForm();
-    if (isEmployee && employeeMe?._id) setApplyForm((p) => ({ ...p, employeeId: employeeMe._id }));
+    setError(''); setMsg(''); resetApplyForm();
+    if (isEmployee && user.employeeId) setApplyForm(p=>({...p,employeeId:user.employeeId}));
     setShowApply(true);
   };
-  const onChangeApply = (e) => setApplyForm({ ...applyForm, [e.target.name]: e.target.value });
+  const onChangeApply = (e) => {
+    const { name, value } = e.target;
+    setApplyForm(previous => {
+      const next = { ...previous, [name]:value };
+      if (name==='startDate' && (!previous.endDate || previous.endDate===previous.startDate || value > previous.endDate)) next.endDate = value;
+      return next;
+    });
+  };
 
   const submitApply = async (e) => {
     e.preventDefault();
@@ -177,7 +199,7 @@ export default function LeavePage() {
       resetApplyForm();
       await loadCore();
     } catch (e2) {
-      setError(e2?.response?.data?.message || 'Failed to submit leave');
+      setError(e2?.response?.data?.message || e2?.response?.data?.errors?.[0]?.msg || 'Failed to submit leave');
     } finally {
       setBusy(false);
     }
@@ -186,26 +208,38 @@ export default function LeavePage() {
   // approvals
   const approveHR = async (id) => {
     setBusy(true); setError(''); setMsg('');
-    try { await axios.put(api(`/api/leaves/${id}`), { status: 'HR_Approved' }, authHeaders()); setMsg('Leave HR Approved'); await loadCore(); }
+    try { await axios.put(api(`/api/leaves/${id}`), { status: 'HR_Approved' }, authHeaders()); setMsg('HR approved the request. It is ready for manager review.'); await loadCore(); }
     catch (e) { setError(e?.response?.data?.message || 'HR approval failed'); }
     finally { setBusy(false); }
   };
 
   const approveManager = async (id) => {
     setBusy(true); setError(''); setMsg('');
-    try { await axios.put(api(`/api/leaves/${id}`), { status: 'Manager_Approved' }, authHeaders()); setMsg('Leave Manager Approved'); await loadCore(); }
+    try { await axios.put(api(`/api/leaves/${id}`), { status: 'Manager_Approved' }, authHeaders()); setMsg('Leave approved.'); await loadCore(); }
     catch (e) { setError(e?.response?.data?.message || 'Manager approval failed'); }
     finally { setBusy(false); }
   };
 
-  const rejectLeave = async (id) => {
-    const decisionNote = window.prompt('Reason for rejecting this leave')?.trim();
-    if (!decisionNote) return;
+  const rejectLeave = async (event) => {
+    event.preventDefault();
+    const decisionNote = new FormData(event.currentTarget).get('reason').trim();
+    if (!decisionNote) {setError('Enter a reason for rejecting this request.'); return;}
     setBusy(true); setError(''); setMsg('');
-    try { await axios.put(api(`/api/leaves/${id}`), { status: 'Rejected', decisionNote }, authHeaders()); setMsg('Leave Rejected'); await loadCore(); }
-    catch (e) { setError(e?.response?.data?.message || 'Rejection failed'); }
+    try {
+      await axios.put(api('/api/leaves/' + rejecting._id), {status:'Rejected', decisionNote}, authHeaders());
+      setRejecting(null); setMsg('Leave rejected.'); await loadCore();
+    } catch (e) { setError(e.response?.data?.message || 'Rejection failed.'); }
     finally { setBusy(false); }
   };
+
+  async function withdraw(id) {
+    setBusy(true); setError(''); setMsg('');
+    try {
+      await axios.post(api('/api/leaves/' + id + '/withdraw'), {}, authHeaders());
+      await loadCore(); setMsg('Leave withdrawn.');
+    } catch (e) {setError(e.response?.data?.message || 'Withdrawal failed.');}
+    finally {setBusy(false);}
+  }
 
   const myBalance = useMemo(() => {
     if (isEmployee && employeeMe?._id) {
@@ -221,18 +255,18 @@ export default function LeavePage() {
           {/* Header */}
           <div className="leave-corp__header">
             <div>
-              <h2 className="leave-corp__title">Leave Management</h2>
+              <small className="section-kicker">{mine?'My workspace':'People operations'}</small><h1 className="leave-corp__title">Leave</h1>
               
             </div>
-            {(isEmployee || role === 'HR' || role === 'Admin') && (
-              <Button className="leave-corp__btn-primary" onClick={openApply} disabled={busy}>
-                Apply Leave
-              </Button>
-            )}
+            <div className="workspace-actions">
+              {role!=='Employee' && <ViewSwitch name="leave" mine={mine} disabled={busy} onChange={personal=>setParams(personal?{view:'mine'}:{},{replace:true})}/>}
+              {(!isEmployee || user.employeeId) && <Button className="leave-corp__btn-primary" onClick={openApply} disabled={busy}>Apply Leave</Button>}
+              {mine && !user.employeeId && <Link to="/attendance">Set up employee profile</Link>}
+            </div>
           </div>
 
           {/* Alerts */}
-          {error && <Alert variant="danger" className="leave-corp__alert">{error}</Alert>}
+          {error && !rejecting && !adjust && !showApply && <Alert variant="danger" className="leave-corp__alert">{error}</Alert>}
           {msg && <Alert variant="success" className="leave-corp__alert">{msg}</Alert>}
 
           <Row className="g-3">
@@ -259,9 +293,9 @@ export default function LeavePage() {
                         disabled={loading}
                       >
                         <option value="">All Status</option>
-                        <option value="Pending">Pending</option>
-                        <option value="HR_Approved">HR Approved</option>
-                        <option value="Manager_Approved">Manager Approved</option>
+                        <option value="Pending">Awaiting HR</option>
+                        <option value="HR_Approved">Awaiting manager</option>
+                        <option value="Manager_Approved">Approved</option>
                         <option value="Rejected">Rejected</option><option value="Withdrawn">Withdrawn</option>
                       </Form.Select>
                     </div>
@@ -271,60 +305,35 @@ export default function LeavePage() {
                   {loading ? (
                     <div className="text-center py-4"><Spinner animation="border" /></div>
                   ) : (
-                    <div className="leave-corp__table-wrap">
-                      <Table bordered responsive hover className="leave-corp__table m-0">
-                        <thead>
-                          <tr>
-                            <th>Employee</th>
-                            <th>Type</th>
-                            <th>Period</th>
-                            <th>Reason</th>
-                            <th>Status</th>
-                            <th style={{ width: 240 }}>Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredLeaves.length ? filteredLeaves.map(l => (
-                            <tr key={l._id}>
-                              <td>
-                                <div className="fw-semibold">{l.employeeId?.name || '—'}</div>
-                                <div className="small text-muted">
-                                  {l.employeeId?.department || ''} {l.employeeId?.location ? `• ${l.employeeId.location}` : ''}
-                                </div>
-                              </td>
-                              <td className="text-capitalize">{l.leaveType}</td>
-                              <td>{new Date(l.startDate).toLocaleDateString()} — {new Date(l.endDate).toLocaleDateString()}</td>
-                              <td>{l.reason}{l.isHalfDay && <div className="small text-muted">{l.halfDaySession}</div>}{l.decisionNote && <div className="small text-danger">Reviewer: {l.decisionNote}</div>}</td>
-                              <td><Badge bg={STATUS_BADGE[l.status] || 'secondary'}>{l.status}</Badge></td>
-                              <td>
-                                {l.status === 'Pending' && l.employeeId?._id === user.employeeId && <Button size="sm" variant="outline-secondary" disabled={busy}
-                                  onClick={async () => {
-                                    setBusy(true);
-                                    try { await axios.post(api('/api/leaves/' + l._id + '/withdraw'), {}, authHeaders()); await loadCore(); setMsg('Leave withdrawn.'); }
-                                    catch (e) { setError(e.response?.data?.message || 'Withdrawal failed'); } finally { setBusy(false); }
-                                  }}>Withdraw</Button>}
-                                {(canApproveHR && l.status === 'Pending' && l.employeeId?._id !== user.employeeId) && (
-                                  <>
-                                    <Button size="sm" className="me-2 leave-corp__btn-outline" onClick={()=>approveHR(l._id)} disabled={busy}>HR Approve</Button>
-                                    <Button size="sm" variant="outline-danger" onClick={()=>rejectLeave(l._id)} disabled={busy}>Reject</Button>
-                                  </>
-                                )}
-                                {(canApproveManager && l.status === 'HR_Approved') && (
-                                  <>
-                                    <Button size="sm" className="me-2 leave-corp__btn-outline" onClick={()=>approveManager(l._id)} disabled={busy}>Manager Approve</Button>
-                                    <Button size="sm" variant="outline-danger" onClick={()=>rejectLeave(l._id)} disabled={busy}>Reject</Button>
-                                  </>
-                                )}
-                                {!((canApproveHR && l.status==='Pending') || (canApproveManager && l.status==='HR_Approved')) && (
-                                  <span className="text-muted small">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          )) : (
-                            <tr><td colSpan="6">No leave requests</td></tr>
-                          )}
-                        </tbody>
-                      </Table>
+                    <div className="leave-feed">
+                      {!filteredLeaves.length && <p className="text-muted m-0">No matching leave requests.</p>}
+                      {filteredLeaves.map(row => {
+                        const own = row.employeeId?._id === user.employeeId;
+                        const hr = canApproveHR && row.status === 'Pending';
+                        const manager = canApproveManager && row.status === 'HR_Approved';
+                        const review = !mine && !own && (hr || manager);
+                        return <article className="leave-entry" key={row._id}>
+                          <div className="leave-entry-heading">
+                            <div>
+                              <strong>{mine ? period(row) : row.employeeId?.name || 'Employee'}</strong>
+                              {!mine && <small>{[row.employeeId?.department, row.employeeId?.location].filter(Boolean).join(' · ')}</small>}
+                            </div>
+                            <span className="leave-stage" data-status={row.status}>{statusLabels[row.status] || row.status}</span>
+                          </div>
+                          <div className="leave-info">
+                            <strong>{row.leaveType}</strong>
+                            {!mine && <span>{period(row)}</span>}
+                            {row.isHalfDay && <span>{row.halfDaySession}</span>}
+                          </div>
+                          <p>{row.reason}</p>
+                          {row.decisionNote && <p className="text-danger">Reviewer comment · {row.decisionNote}</p>}
+                          {own && row.status==='Pending' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={()=>withdraw(row._id)}>Withdraw</Button>}
+                          {review && <div className="leave-decision">
+                            <Button size="sm" variant="outline-danger" disabled={busy} onClick={()=>{setError('');setRejecting(row);}}>Reject</Button>
+                            <Button size="sm" disabled={busy} onClick={()=>hr?approveHR(row._id):approveManager(row._id)}>{hr?'HR approval':'Approve leave'}</Button>
+                          </div>}
+                        </article>;
+                      })}
                     </div>
                   )}
                 </Card.Body>
@@ -343,18 +352,17 @@ export default function LeavePage() {
                       <div>Maternity: <Badge bg="secondary">{myBalance.maternity}</Badge></div>
                     </div>
                   ) : !isEmployee ? (
-                    <div className="leave-corp__table-wrap">
-                      <Table size="sm" bordered responsive className="leave-corp__table m-0">
-                        <thead><tr><th>Name</th><th>Casual</th><th>Sick</th><th>Maternity</th><th>Action</th></tr></thead>
-                        <tbody>
-                          {(balances || []).length ? balances.map(b => (
-                            <tr key={b.employeeId}>
-                              <td>{b.name}</td><td>{b.casual}</td><td>{b.sick}</td><td>{b.maternity}</td><td>{b.employeeId !== user.employeeId &&
-                                <Button size="sm" variant="outline-secondary" onClick={() => setAdjust(b)}>Adjust</Button>}</td>
-                            </tr>
-                          )) : (<tr><td colSpan="4">No data</td></tr>)}
-                        </tbody>
-                      </Table>
+                    <div className="leave-balances">
+                      {!balances.length && <span className="text-muted">No balances available.</span>}
+                      {balances.map(b => (
+                        <div className="leave-balance" key={b.employeeId}>
+                          <div className="leave-entry-heading">
+                            <strong>{b.name}</strong>
+                            {b.employeeId !== user.employeeId && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={()=>{setError('');setAdjust(b);}}>Adjust</Button>}
+                          </div>
+                          <div className="leave-info">{LEAVE_TYPES.map(t=><span key={t.key}>{t.label} <b>{b[t.key]}</b></span>)}</div>
+                        </div>
+                      ))}
                     </div>
                   ) : <div className="text-muted">No balance found</div>}
                 </Card.Body>
@@ -363,7 +371,7 @@ export default function LeavePage() {
               <Card className="leave-corp__card mb-3">
                 <Card.Header className="leave-corp__card-header d-flex justify-content-between align-items-center">
                   <span>Upcoming Holidays (60 days)</span>
-                  <Form.Select
+                  {isEmployee ? <small>{employeeMe?.location}</small> : <Form.Select aria-label="Holiday location"
                     size="sm"
                     value={holidayLoc}
                     onChange={(e)=>setHolidayLoc(e.target.value)}
@@ -371,7 +379,7 @@ export default function LeavePage() {
                   >
                     <option value="">{isEmployee ? (employeeMe?.location ? `Only: ${employeeMe.location}` : 'All Locations') : 'All Locations'}</option>
                     {!isEmployee && locations.map(l => <option key={l._id} value={l.name}>{l.name}</option>)}
-                  </Form.Select>
+                  </Form.Select>}
                 </Card.Header>
                 <Card.Body>
                   {holidays.length ? (
@@ -387,7 +395,7 @@ export default function LeavePage() {
                 </Card.Body>
               </Card>
 
-              {(role === 'Admin' || role === 'HR') && (
+              {!mine && (role === 'Admin' || role === 'HR') && (
                 <Card className="leave-corp__card mb-3">
                   <Card.Header className="leave-corp__card-header">Leave Analytics</Card.Header>
                   <Card.Body>
@@ -428,11 +436,11 @@ export default function LeavePage() {
               try {
                 await axios.put(api('/api/leaves/balance/' + adjust.employeeId), { leaveType, previous:adjust[leaveType],
                   remaining:Number(values.get('remaining')), reason:values.get('reason') }, authHeaders());
-                setMsg('Leave balance updated.');
+                setMsg('Leave balance updated.'); setAdjust(null); await loadCore();
               } catch (error) { setError(error.response?.data?.message || 'Balance update failed'); }
-              finally { setAdjust(null); setBusy(false); await loadCore(); }
+              finally { setBusy(false); }
             }}>
-              <Modal.Body><p>{adjust.name}</p>
+              <Modal.Body>{error&&<Alert variant="danger">{error}</Alert>}<p>{adjust.name}</p>
                 <Form.Label htmlFor="balance-type">Leave type</Form.Label>
                 <Form.Select id="balance-type" name="leaveType">{['casual','sick','maternity'].map(k => <option key={k} value={k}>{k} ({adjust[k]} days available)</option>)}</Form.Select>
                 <Form.Label htmlFor="remaining-days" className="mt-3">New remaining days</Form.Label>
@@ -442,12 +450,29 @@ export default function LeavePage() {
               </Modal.Body><Modal.Footer><Button type="submit" disabled={busy}>Save balance</Button></Modal.Footer>
             </Form></Modal>}
 
+          {rejecting && <Modal centered show onHide={()=>{if (!busy) {setRejecting(null);setError('');}}} aria-labelledby="reject-leave">
+            <Form onSubmit={rejectLeave}>
+              <Modal.Header closeButton><Modal.Title id="reject-leave">Reject leave</Modal.Title></Modal.Header>
+              <Modal.Body>
+                <p>{rejecting.employeeId?.name} · {period(rejecting)}</p>
+                {error && <Alert variant="danger">{error}</Alert>}
+                <Form.Label htmlFor="rejection-note">Reason for rejection</Form.Label>
+                <Form.Control as="textarea" rows={3} id="rejection-note" name="reason" required maxLength={1000} autoFocus/>
+              </Modal.Body>
+              <Modal.Footer>
+                <Button variant="outline-secondary" disabled={busy} onClick={()=>{setRejecting(null);setError('');}}>Cancel</Button>
+                <Button type="submit" variant="danger" disabled={busy}>Reject leave</Button>
+              </Modal.Footer>
+            </Form>
+          </Modal>}
+
           {/* Apply Leave Modal */}
           <Modal show={showApply} onHide={()=>setShowApply(false)} centered className="leave-corp__modal">
             <Modal.Header closeButton><Modal.Title>Apply Leave</Modal.Title></Modal.Header>
             <Form onSubmit={submitApply}>
               <Modal.Body>
-                {(role === 'Admin' || role === 'HR') && (
+                {error&&<Alert variant="danger">{error}</Alert>}
+                {!mine && (role === 'Admin' || role === 'HR') && (
                   <Form.Group className="mb-3">
                     <Form.Label>Employee</Form.Label>
                     <Form.Select name="employeeId" value={applyForm.employeeId} onChange={onChangeApply} required>
@@ -485,7 +510,7 @@ export default function LeavePage() {
                   <Col md={6}>
                     <Form.Group className="mb-3">
                       <Form.Label>End Date</Form.Label>
-                      <Form.Control type="date" name="endDate" disabled={!!applyForm.halfDaySession} value={applyForm.halfDaySession ? applyForm.startDate : applyForm.endDate} onChange={onChangeApply} required />
+                      <Form.Control type="date" name="endDate" min={applyForm.startDate} disabled={!!applyForm.halfDaySession} value={applyForm.halfDaySession ? applyForm.startDate : applyForm.endDate} onChange={onChangeApply} required />
                     </Form.Group>
                   </Col>
                 </Row>

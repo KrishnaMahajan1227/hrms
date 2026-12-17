@@ -23,6 +23,7 @@ const OrgStructurePage = () => {
   useEffect(() => { if (user) fetchData(); }, [user]);
 
   const fetchData = async () => {
+    setError('');
     setLoading(true);
     try {
       const token = localStorage.getItem('token');
@@ -118,8 +119,8 @@ const OrgStructurePage = () => {
           </div>
 
           {/* Alerts */}
-          {error && <Alert variant="danger" className="org-alert">{error}</Alert>}
-          {loading && <Alert variant="info" className="org-alert">Loading...</Alert>}
+          {error && <Alert variant="danger" className="org-alert">{error} <Button variant="light" disabled={loading} onClick={fetchData}>Retry</Button></Alert>}
+
 
           {/* Grids */}
           <Row className="g-4">

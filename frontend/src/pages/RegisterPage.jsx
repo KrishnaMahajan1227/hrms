@@ -1,3 +1,4 @@
+import Identity from "../components/Identity";
 import {useState} from 'react';
 import {Link} from 'react-router-dom';
 import axios from 'axios';
@@ -18,7 +19,7 @@ export default function RegisterPage(){
     finally{setBusy(false);}
   }
   return <main className="access-page"><section className="access-card">
-    <small>HR Suite</small><h1>Register your company</h1>
+    <Identity/><h1>Register your company</h1>
     {message?<p role="status">{message}</p>:<>
       <p>Choose the password you’ll use to sign in after your company is approved.</p>
       <form onSubmit={submit}>

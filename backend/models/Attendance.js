@@ -9,6 +9,8 @@ const attendanceSchema = new mongoose.Schema({
 
   clockIn: { type: Date },
   clockOut: { type: Date },
+  breaks: [{start:{type:Date,required:true},end:{type:Date,default:null}}],
+  breakMinutes:{type:Number,default:0,min:0},
 
   method: { type: String, enum: ['web', 'mobile', 'biometric', 'admin'], default: 'web' },
   location: { type: String, default: '' },

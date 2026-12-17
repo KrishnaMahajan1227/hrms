@@ -1,3 +1,4 @@
+const notices = require('../utils/bulletins');
 const router = require('express').Router();
 const mongoose = require('mongoose');
 const Employee = require('../models/Employee');
@@ -11,7 +12,9 @@ const Bulletin = require('../models/Bulletin');
 const Audit = require('../models/AuditLog');
 const { pendingServiceActions } = require('../utils/serviceDesk');
 const { authMiddleware, roleMiddleware } = require('../middlewares/auth');
+const { reportingRoles, validateManager, managerialTitle } = require('../utils/reporting');
 const { managerScope, roleModules, assignments, dayStart, fail } = require('../utils/workforce');
+const {breakDuration,netHours}=require('../utils/workTime');
 const { getEmployeeShift, computeStatusFromShift } = require('../controllers/attendanceController');
 
 router.use(authMiddleware);
@@ -36,19 +39,49 @@ router.get('/overview', async (req, res) => {
   const monday = dayStart(now);
   monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
   const Sheet = require('../models/Timesheet');
-  const [updates, requests, sheets, leaves, mine, serviceActions] = await Promise.all([
-    Bulletin.find({ tenantId, audience: { $in: ['Everyone', role, req.user.duty].filter(Boolean) }, publishAt: { $lte: now },
-      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }).sort({ publishAt: -1 }).limit(4).lean(),
+  const [updates, requests, sheets, leaves, mine, serviceActions, tasks] = await Promise.all([
+    Bulletin.find(notices.activeFor(req.user,now)).select(notices.hidden).sort({ publishAt: -1 }).limit(4).lean(),
     reviewer ? Request.countDocuments(pending) : 0,
     reviewer ? Sheet.countDocuments(pending) : 0,
     reviewer ? Leave.countDocuments({ ...pending, status: role === 'Manager' ? 'HR_Approved' :
       role === 'HR' ? 'Pending' : { $in: ['Pending','HR_Approved'] } }) : 0,
     employeeId ? Sheet.findOne({ tenantId, employeeId, weekStart: monday }).select('status') : null,
     pendingServiceActions(req.user),
+    employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status dueDate').sort({dueDate:1}).limit(5).lean():[],
   ]);
-  res.json({ updates, requests, sheets, leaves, serviceActions, weekStatus: mine?.status || 'Not started' });
+  res.json({ updates, requests, sheets, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), weekStatus: mine?.status || 'Not started' });
 });
 
+router.get('/approvals',roleMiddleware(['Admin','HR','Manager']),async(req,res)=>{
+ const u=req.user,scope=await managerScope(u),base={tenantId:u.tenantId,$and:[scope,{employeeId:{$ne:u.employeeId}}]};
+ const leaveStatus=u.role==='Manager'?'HR_Approved':u.role==='HR'?'Pending':{$in:['Pending','HR_Approved']};
+ const [requests,sheets,leaves]=await Promise.all([
+  Request.find({...base,status:'Pending'}).populate('employeeId','name').sort({createdAt:1}).lean(),
+  require('../models/Timesheet').find({...base,status:'Pending'}).populate('employeeId','name').sort({weekStart:1}).lean(),
+  Leave.find({...base,status:leaveStatus}).populate('employeeId','name').sort({createdAt:1}).lean()
+ ]);
+ res.json({requests,sheets,leaves});
+});
+router.get('/notifications',async(req,res)=>{
+ const u=req.user,now=new Date(),start=dayStart(now),end=new Date(+start+7*86400000);
+ const taskFilter={tenantId:u.tenantId,assigneeId:u.employeeId,archived:false,status:{$ne:'Completed'}};
+ const monday=dayStart(now);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
+ const [tasks,sheet,punch,leaveNotes,review,unread]=await Promise.all([
+  u.employeeId?require('../models/ProjectTask').find(taskFilter).populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],
+  u.employeeId?require('../models/Timesheet').findOne({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday}).select('status').lean():null,
+  u.employeeId?Attendance.findOne({tenantId:u.tenantId,employeeId:u.employeeId,clockOut:null,clockIn:{$exists:true,$ne:null,$gte:new Date(+now-86400000)}}).lean():null,
+  require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).sort({createdAt:-1}).limit(30).lean(),
+  u.role==='Employee'?0:require('../models/Timesheet').countDocuments({tenantId:u.tenantId,status:'Pending',$and:[await managerScope(u),{employeeId:{$ne:u.employeeId}}]}),
+  Bulletin.find({...notices.activeFor(u,now),readBy:{$ne:u._id}}).select('title body kind').sort({publishAt:-1}).limit(100).lean()
+ ]);
+ const items=tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({id:'task-'+t._id,title:t.title,detail:t.projectId.name+' · '+(t.dueDate<start?'Overdue':t.dueDate<=end?'Due soon':'Assigned work')+' · '+(t.dueDate?.toISOString().slice(0,10)||'No deadline'),to:'/projects?project='+t.projectId._id+'&task='+t._id,urgent:t.dueDate<start}));
+ if(u.employeeId&&!['Pending','Approved'].includes(sheet?.status))items.push({id:'week',title:'Weekly timesheet',detail:sheet?.status==='Rejected'?'Corrections required':'Draft or not started',to:'/timesheets?view=mine'});
+ if(punch)items.push({id:'punch',title:'Open attendance session',detail:'Check out when your workday ends.',to:'/attendance?view=mine'});
+ if(review)items.push({id:'review',title:'Timesheets awaiting review',detail:review+' pending',to:'/approvals'});
+ for(const note of leaveNotes)items.push({id:'leave-'+note._id,title:'Leave update',detail:note.message,to:'/leaves?view=mine',notificationId:note._id});
+ const incoming=unread.map(n=>({id:'notice-'+n._id,bulletinId:n._id,title:n.title,detail:n.body,kind:n.kind,to:'/bulletins?notice='+n._id}));
+ res.json([...incoming,...items]);
+});
 router.get('/requests', async (req, res) => {
   const { tenantId, role, employeeId } = req.user;
   const scope = role === 'Employee' ? { employeeId } : await managerScope(req.user, true);
@@ -128,8 +161,10 @@ router.put('/requests/:id', roleMiddleware(['Admin', 'HR', 'Manager']), async (r
       let fields;
       if (row.kind === 'Regularisation') {
         const shift = await getEmployeeShift(tenantId, row.employeeId, date);
-        fields = { ...computeStatusFromShift(shift, row.clockIn, row.clockOut), clockIn: row.clockIn,
-          clockOut: row.clockOut, hoursWorked: (row.clockOut - row.clockIn) / 3600000 };
+        const breaks=(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||row.clockOut}));
+        const minutes=breakDuration(breaks,row.clockIn,row.clockOut);
+        fields = { ...computeStatusFromShift(shift, row.clockIn, row.clockOut,minutes), clockIn: row.clockIn,
+          clockOut: row.clockOut, breaks,breakMinutes:minutes,hoursWorked:netHours(row.clockIn,row.clockOut,breaks) };
       } else {
         const holiday = await Holiday.findOne({ _id: row.holidayId, tenantId, isOptional: true, date }).session(session);
         if (!holiday || existing?.clockIn) fail(409, 'The holiday or attendance record has changed');
@@ -145,29 +180,7 @@ router.put('/requests/:id', roleMiddleware(['Admin', 'HR', 'Manager']), async (r
   res.json(result);
 });
 
-router.get('/bulletins', async (req, res) => {
-  const { tenantId, role } = req.user;
-  const now = new Date();
-  const scope = ['Admin', 'HR'].includes(role) ? {} : {
-    audience: { $in: [role, 'Everyone', req.user.duty].filter(Boolean) }, publishAt: { $lte: now },
-    $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-  };
-  res.json(await Bulletin.find({ tenantId, ...scope }).sort({ publishAt: -1 }).populate('author', 'name'));
-});
-
-router.post('/bulletins', staff, async (req, res) => {
-  const { title, body, kind, audience, publishAt, expiresAt } = req.body;
-  const start = publishAt ? new Date(publishAt) : new Date();
-  if (expiresAt && new Date(expiresAt) <= start) fail(400, 'Expiry must follow publication');
-  res.status(201).json(await Bulletin.create({ tenantId: req.user.tenantId, author: req.user._id,
-    title, body, kind, audience, publishAt: start, expiresAt: expiresAt || null }));
-});
-
-router.delete('/bulletins/:id', staff, async (req, res) => {
-  const row = await Bulletin.findOneAndDelete({ tenantId: req.user.tenantId, _id: req.params.id });
-  if (!row) fail(404, 'Notice not found');
-  res.sendStatus(204);
-});
+notices.register(router,roleMiddleware);
 
 router.post('/directory/:id/reset-password', roleMiddleware(['Admin']), async (req, res) => {
   const employee = await Employee.findOne({ _id: req.params.id, tenantId: req.user.tenantId });
@@ -199,19 +212,11 @@ router.put('/directory/:id', staff, async (req, res) => {
     if (req.user.role !== 'Admin' && (account.role !== 'Employee' || role !== 'Employee' || duty !== (account.duty || '') || disabled !== !!account.disabled)) {
       fail(403, 'Only an administrator can change access');
     }
-    if (managerUserId && (account._id.equals(managerUserId) ||
-      !await User.exists({ _id: managerUserId, tenantId, role: 'Manager', disabled: { $ne: true } }).session(session))) {
-      fail(400, 'Choose an active reporting manager');
-    }
-    if (account.role === 'Manager' && (disabled || role !== 'Manager') &&
+    if ((managerialTitle(employee.designation) && role === 'Employee') || (!managerialTitle(employee.designation) && role === 'Manager')) fail(409,'Change the designation in Employee Directory before changing managerial access');
+    await validateManager(tenantId,account._id,managerUserId,session);
+    if(role!==account.role||disabled!==!!account.disabled)await require('../utils/projectRules').requireReassignment(tenantId,employee._id,account._id,role,disabled,session);
+    if (reportingRoles.includes(account.role) && (disabled || !reportingRoles.includes(role)) &&
         await Employee.exists({ tenantId, managerUserId: account._id }).session(session)) fail(409, 'Reassign direct reports first');
-    let supervisor = managerUserId;
-    const visited = new Set([String(account._id)]);
-    while (supervisor) {
-      if (visited.has(String(supervisor))) fail(400, 'Reporting lines cannot form a cycle');
-      visited.add(String(supervisor));
-      supervisor = (await Employee.findOne({ tenantId, userId: supervisor }).select('managerUserId').session(session))?.managerUserId;
-    }
     if (role !== account.role || duty !== (account.duty || '')) {
       account.modules = [...new Set([...roleModules[role], ...(assignments[duty]?.modules || [])])];
       account.duty = duty;

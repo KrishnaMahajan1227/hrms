@@ -87,16 +87,16 @@ export default function PayrollClose() {
         {error && <Alert variant="danger">{error}</Alert>}
         {msg && <Alert variant="success">{msg}</Alert>}
 
-        <Card className="mb-3">
+        <Card className="mb-3 payroll-actions">
           <Card.Body>
             <Row className="g-2 align-items-end">
-              <Col md={3}>
+              <Col xs={6} md={3}>
                 <Form.Label>Month</Form.Label>
                 <Form.Select value={month} onChange={(e) => { setMonth(Number(e.target.value)); setCycle(null); setRows([]); }} disabled={busy}>
                   {Array.from({length:12},(_,i)=>i+1).map(m=><option key={m} value={m}>{new Date(2000,m-1,1).toLocaleString(undefined,{month:'long'})}</option>)}
                 </Form.Select>
               </Col>
-              <Col md={3}>
+              <Col xs={6} md={3}>
                 <Form.Label>Year</Form.Label>
                 <Form.Control type="number" value={year} onChange={(e) => { setYear(Number(e.target.value)); setCycle(null); setRows([]); }} disabled={busy}/>
               </Col>
@@ -104,7 +104,7 @@ export default function PayrollClose() {
                 {!cycle ? (
                   <Button onClick={openCycle} disabled={busy}>Open Month</Button>
                 ) : (
-                  <div className="d-flex gap-2">
+                  <div className="d-flex gap-2 flex-wrap">
                     <Badge bg={cycle.status === 'Closed' ? 'secondary' : 'info'} className="align-self-center">
                       {new Date(cycle.createdAt || Date.now()).toLocaleDateString()} • {cycle.status}
                     </Badge>

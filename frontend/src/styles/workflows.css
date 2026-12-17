@@ -1,0 +1,465 @@
+/* Keep each action within its own form or dialog, including when the keyboard opens. */
+body .modal .modal-footer,
+body .project-dialog .pm-modal footer,
+body .action-bar,
+body form > div:has(> button[type='submit']):not(.modal-body, .modal-footer, .password-entry),
+body
+  :is(
+    .work-form,
+    .decision-form,
+    .profile-setup form,
+    .platform form,
+    .sign-card form,
+    .access-card form,
+    form
+  )
+  > button[type='submit']:last-child,
+body
+  :is(.work-form, .decision-form, .profile-setup form, .platform form, .access-card form)
+  > button:not([type='button']):last-child {
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  flex-shrink: 0;
+}
+body .modal .modal-footer,
+body .project-dialog .pm-modal footer,
+body .action-bar,
+body form > div.d-flex:has(> button[type='submit']),
+body form > div.d-grid:has(> button[type='submit']) {
+  background: white;
+  border-top: 1px solid var(--stroke);
+  padding: 14px 18px calc(14px + env(safe-area-inset-bottom));
+  box-shadow: 0 -6px 18px #27214508;
+}
+body .action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  padding-inline: 0;
+}
+body .modal-dialog:not(.modal-dialog-scrollable) .modal-content {
+  overflow: visible;
+}
+body .modal-dialog-scrollable .modal-content > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+body .modal .modal-footer {
+  border-radius: 0 0 14px 14px;
+}
+body .modal .modal-body,
+body .app-shell__content,
+body .modal,
+body .project-dialog,
+html {
+  scroll-padding-bottom: 100px;
+}
+body :is(.app-shell, .modal, .project-dialog) :is(input, select, textarea) {
+  scroll-margin-block: 20px 40px;
+}
+body .work-page .work-form > button:last-child,
+body .profile-setup form > button:last-child,
+body .platform form > button:last-child,
+body .access-card form > button:last-child,
+body .app-shell__content form > button[type='submit']:last-child,
+body .sign-card form > button[type='submit']:last-child {
+  position: sticky;
+  bottom: 10px;
+  z-index: 5;
+  box-shadow:
+    0 0 0 6px white,
+    0 5px 12px #30206916;
+}
+body .work-page .decision-form {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding-block: 10px;
+  z-index: 4;
+}
+body .work-page .decision-form > button:last-child {
+  position: static;
+}
+body .studio .orbit-header a[aria-label='Notifications'] {
+  position: relative;
+}
+.inbox-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  background: #6041cb;
+  color: white;
+  border-radius: 20px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 680;
+  box-shadow: 0 0 0 2px #fff;
+}
+.flow-page {
+  max-width: 1100px;
+  margin: auto;
+  font-size: 14px;
+}
+.flow-head,
+.flow-row,
+.flow-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.flow-head {
+  margin: 4px 0 24px;
+}
+body .atlas #workspace .flow-head h1 {
+  font-size: clamp(25px, 2.1vw, 32px);
+  margin-bottom: 7px;
+}
+.flow-head p,
+.flow-box small,
+.flow-page small,
+.pick-list small {
+  color: #69657e;
+  font-size: 13px;
+  margin: 0;
+}
+.flow-head p {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.flow-switch {
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.flow-switch button {
+  background: white;
+  border: 1px solid var(--stroke);
+  color: #514d69;
+  border-radius: 9px;
+  padding: 10px 15px;
+  font-weight: 570;
+}
+.flow-switch button[aria-pressed='true'] {
+  background: #eae6ff;
+  color: #5136c1;
+  border-color: #cec5ff;
+}
+.flow-switch a,
+.flow-head a {
+  font-weight: 570;
+  text-decoration: none;
+}
+.flow-switch a:last-child {
+  margin-left: auto;
+}
+.flow-switch select {
+  width: auto;
+  max-width: 100%;
+}
+.flow-box {
+  padding: clamp(18px, 2vw, 28px);
+  background: white;
+  border-radius: 16px;
+  border: 1px solid var(--stroke);
+  margin-bottom: 16px;
+  box-shadow: var(--lift);
+  overflow-wrap: anywhere;
+}
+.flow-box h2 {
+  font-size: 18px;
+  font-weight: 660;
+  letter-spacing: -0.025em;
+  margin: 12px 0 6px;
+}
+.flow-box p,
+.review-body p,
+.goal blockquote {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  color: #585570;
+  overflow-wrap: anywhere;
+}
+.notice-item.highlight {
+  border-color: #9784f0;
+  box-shadow: 0 0 0 3px #e7e2ff;
+}
+.flow-box small svg {
+  margin-right: 5px;
+  color: var(--action);
+}
+.flow-page .btn,
+.modal-footer .btn {
+  font-size: 14px;
+  padding: 9px 15px;
+}
+.flow-page .btn-outline-primary {
+  --bs-btn-color: var(--action);
+  --bs-btn-border-color: #c6bff2;
+  --bs-btn-hover-bg: var(--action);
+  --bs-btn-hover-border-color: var(--action);
+}
+.goal-meter {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0;
+}
+.goal-meter progress {
+  max-width: 460px;
+  width: 85%;
+  height: 9px;
+  accent-color: var(--action);
+  border: none;
+  background: #edebf8;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.goal-meter progress::-webkit-progress-bar {
+  background: #edebf8;
+}
+.goal-meter progress::-webkit-progress-value {
+  background: var(--action);
+  border-radius: 8px;
+}
+.flow-box details {
+  margin-top: 15px;
+  padding-top: 14px;
+  border-top: 1px solid var(--stroke);
+}
+.goal summary {
+  color: var(--action);
+  font-weight: 600;
+}
+.goal blockquote {
+  padding: 10px 16px;
+  background: #f8f7fd;
+  border-radius: 10px;
+  margin: 12px 0 0;
+}
+.goal blockquote small {
+  display: block;
+  margin-bottom: 4px;
+}
+.review-body h3 {
+  font-weight: 650;
+  font-size: 16px;
+}
+.assessment {
+  margin-block: 16px;
+  padding: 16px;
+  background: #f8f7fd;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.assessment .flow-row {
+  margin-top: 6px;
+}
+.assessment p {
+  margin: 10px 0 0;
+}
+.suite-form,
+.security-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.suite-form .full {
+  grid-column: 1/-1;
+}
+.suite-form label,
+.secret label,
+.pick-list legend {
+  font-size: 13px;
+  font-weight: 620;
+  display: grid;
+  gap: 7px;
+  color: #363350;
+  min-width: 0;
+}
+body .modal .suite-form :is(input:not([type='checkbox']), select, textarea),
+.security-grid .secret input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid #d7d5e7;
+  font-size: 14px;
+  font-weight: 440;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: white;
+  color: #27243e;
+}
+.pick-list {
+  padding: 14px;
+  background: #f8f7ff;
+  border-radius: 12px;
+  min-width: 0;
+}
+.pick-list > div {
+  max-height: 154px;
+  overflow-y: auto;
+  margin: 8px 0;
+  overscroll-behavior: contain;
+}
+.pick-list > div label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 510;
+  padding: 7px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.pick-list input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--action);
+  flex: none;
+}
+.security-grid {
+  grid-template-columns: minmax(0, 1.45fr) minmax(265px, 1fr);
+  gap: 22px;
+  align-items: start;
+  max-width: 930px;
+}
+.security-grid form.flow-box {
+  padding-bottom: 6px;
+}
+.security-grid aside.flow-box {
+  background: linear-gradient(125deg, #f1edff, #fff);
+}
+.security-grid aside > svg {
+  color: var(--action);
+}
+.security-grid aside h2 {
+  margin-bottom: 18px;
+}
+.security-grid aside p {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.security-grid aside p svg {
+  color: #a19ab7;
+  flex: none;
+}
+.security-grid aside p.checked,
+.security-grid aside p.checked svg {
+  color: #107551;
+}
+.secret + .secret {
+  margin-top: 20px;
+}
+.secret > div {
+  position: relative;
+  margin-top: 8px;
+}
+.security-grid .secret input {
+  height: 44px;
+  padding-right: 44px;
+}
+.secret button {
+  display: grid;
+  place-items: center;
+  background: none;
+  border: none;
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  height: 38px;
+  width: 38px;
+  color: #69657e;
+}
+@media (max-width: 760px) {
+  .security-grid,
+  .suite-form {
+    grid-template-columns: 1fr;
+  }
+  .security-grid {
+    gap: 0;
+  }
+  .security-grid .action-bar .btn {
+    width: 100%;
+  }
+  .flow-head {
+    margin-bottom: 17px;
+  }
+  .flow-switch a:last-child {
+    margin-left: 0;
+  }
+  .flow-page .btn {
+    padding: 9px 12px;
+  }
+  .flow-head p {
+    font-size: 13px;
+  }
+  .flow-box h2 {
+    font-size: 17px;
+  }
+  .modal-footer [role='alert'] {
+    font-size: 13px;
+  }
+}
+body .studio main#workspace:has(> .ts-pro) {
+  padding-bottom: 0;
+}
+body .studio main#workspace > .ts-pro {
+  margin-bottom: 30px;
+}
+body .project-dialog .pm-form-body form > :is(.pm-actions, button:last-child),
+body .studio .review-bulk {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+}
+body .project-dialog .pm-form-body .pm-actions {
+  padding: 10px 0;
+  background: white;
+}
+body .studio .review-panel {
+  overflow: clip;
+}
+body .studio .review-bulk {
+  top: 0;
+  bottom: auto;
+  background: #f4f1ff;
+  box-shadow: 0 3px 14px #2515550a;
+}
+body .studio .review-item .decision {
+  position: sticky;
+  bottom: 6px;
+  background: white;
+  z-index: 2;
+}
+body .modal :is(.modal-title, .modal-footer) {
+  overflow-wrap: anywhere;
+}
+body .studio #workspace .payroll-actions {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: white;
+  box-shadow: 0 5px 16px #2418440a;
+}
+body .studio #workspace .payroll-actions:not(.card) {
+  padding-block: 10px;
+}
+@media (max-height: 560px) {
+  body .studio #workspace .payroll-actions {
+    max-height: 38vh;
+    overflow-y: auto;
+  }
+}

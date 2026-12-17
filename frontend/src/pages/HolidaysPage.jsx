@@ -1,3 +1,4 @@
+import { localDay } from '../localDate.mjs';
 import { apiBase } from '../api';
 // frontend/src/pages/HolidaysPage.jsx
 import { useCallback, useEffect, useState, useContext } from 'react';
@@ -16,10 +17,13 @@ export default function HolidaysPage() {
 
   const [rows, setRows] = useState([]);
   const [locations, setLocations] = useState([]);
+  const [filter, setFilter] = useState({ from: '', to: '', location: '' });
+  const canListLocations = isAdminOrHR && user.modules?.includes('OrgStructure');
+  const displayRows = rows.filter(h=>!filter.location||!h.location||h.location===filter.location);
+  const availableLocations = [...new Set([...locations.map(l=>l.name), ...rows.map(r=>r.location),filter.location].filter(Boolean))].sort();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [filter, setFilter] = useState({ from: '', to: '', location: '' });
 
   const [show, setShow] = useState(false);
   const [editId, setEditId] = useState(null);
@@ -29,15 +33,18 @@ export default function HolidaysPage() {
     setError('');
     try {
       const q = [];
+      if (filter.from && filter.to && filter.to<filter.from) {
+        setError('Choose an end date on or after the start date.');return;
+      }
       if (filter.from) q.push(`from=${filter.from}`);
       if (filter.to) q.push(`to=${filter.to}`);
-      if (filter.location) q.push(`location=${encodeURIComponent(filter.location)}`);
+
       const res = await axios.get(api(`/api/holidays${q.length ? `?${q.join('&')}` : ''}`), authHeaders());
       setRows(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
       setError(e?.response?.data?.message || 'Failed to load holidays');
     }
-  }, [filter]);
+  }, [filter.from, filter.to]);
 
   const loadLocations = async () => {
     try {
@@ -47,7 +54,7 @@ export default function HolidaysPage() {
   };
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { loadLocations(); }, []);
+  useEffect(() => { if(canListLocations) loadLocations(); }, [canListLocations]);
 
   const openNew = () => {
     setEditId(null);
@@ -59,7 +66,7 @@ export default function HolidaysPage() {
     setEditId(h._id);
     setForm({
       name: h.name || '',
-      date: h.date ? new Date(h.date).toLocaleDateString('en-CA') : '',
+      date: localDay(h.date),
       location: h.location || '',
       isOptional: !!h.isOptional,
     });
@@ -119,13 +126,13 @@ export default function HolidaysPage() {
                 <Form.Label htmlFor="holiday-filter-to">To</Form.Label>
                 <Form.Control id="holiday-filter-to" type="date" value={filter.to} onChange={(e)=>setFilter({...filter, to: e.target.value})}/>
               </Col>
-              <Col md={3}>
+              {role!=='Employee'&&<Col md={3}>
                 <Form.Label htmlFor="holiday-filter-location">Location</Form.Label>
                 <Form.Select id="holiday-filter-location" value={filter.location} onChange={(e)=>setFilter({...filter, location: e.target.value})}>
                   <option value="">All Locations</option>
-                  {locations.map(l => <option key={l._id} value={l.name}>{l.name}</option>)}
+                  {availableLocations.map(name => <option key={name}>{name}</option>)}
                 </Form.Select>
-              </Col>
+              </Col>}
               <Col md={3} className="d-flex align-items-end">
                 <Button variant="outline-secondary" onClick={()=>setFilter({ from:'', to:'', location:'' })}>Clear</Button>
               </Col>
@@ -146,7 +153,7 @@ export default function HolidaysPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.length ? rows.map(h => (
+                {displayRows.length ? displayRows.map(h => (
                   <tr key={h._id}>
                     <td>{new Date(h.date).toLocaleDateString()}</td>
                     <td>{h.name}</td>
@@ -185,7 +192,7 @@ export default function HolidaysPage() {
                 <Form.Label>Location (optional)</Form.Label>
                 <Form.Select value={form.location} onChange={(e)=>setForm({...form, location: e.target.value})}>
                   <option value="">All Locations</option>
-                  {locations.map(l => <option key={l._id} value={l.name}>{l.name}</option>)}
+                  {availableLocations.map(name => <option key={name}>{name}</option>)}
                 </Form.Select>
                 <small className="text-muted">Blank means all locations.</small>
               </Form.Group>

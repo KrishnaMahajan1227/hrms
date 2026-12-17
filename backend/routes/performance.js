@@ -11,6 +11,8 @@ router.use(authMiddleware);
 /* ---------------- Employee (My pages) ---------------- */
 router.use('/me', moduleMiddleware(['PerformanceEmployee']));
 router.get('/me/goals', ctrl.listMyGoals);
+router.post('/me/goals',ctrl.createGoal);
+router.put('/me/goals/:id',ctrl.updateGoal);
 router.get('/me/reviews', ctrl.myReviews);
 // Employee self submit
 router.put('/me/reviews/:id/self', ctrl.vReviewId, ctrl.vSelfSubmit, ctrl.submitSelf);
@@ -18,6 +20,10 @@ router.put('/me/reviews/:id/self', ctrl.vReviewId, ctrl.vSelfSubmit, ctrl.submit
 /* ---------------- Manager (Team) ---------------- */
 const MANAGER_ONLY = roleMiddleware(['Manager', 'HR', 'Admin']);
 router.use('/manager', moduleMiddleware(['PerformanceManager']), MANAGER_ONLY);
+router.get('/manager/goals',ctrl.listGoals);
+router.post('/manager/goals',ctrl.createGoal);
+router.put('/manager/goals/:id',ctrl.updateGoal);
+router.post('/manager/goals/:id/feedback',require('../controllers/goals').feedback);
 router.get('/manager/reviews', ctrl.teamReviews);
 router.get('/manager/cycles', ctrl.listCycles);
 // Manager submits review (manager assessment)

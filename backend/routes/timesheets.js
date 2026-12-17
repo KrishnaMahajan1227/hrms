@@ -26,6 +26,24 @@ router.get('/',
   listTimesheets
 );
 
+// Bulk decisions with the same team scope and self-approval guard.
+router.post('/bulk-approve',authMiddleware,roleMiddleware(['Admin','HR','Manager']),async(req,res)=>{
+ const {managerScope,fail}=require('../utils/workforce');
+ const mongoose=require('mongoose');
+ const ids=req.body.ids;
+ if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(id=>!mongoose.isValidObjectId(id)))fail(400,'Select up to 100 pending timesheets');
+ const Sheet=require('../models/Timesheet'),Audit=require('../models/AuditLog');
+ const u=req.user,scope=await managerScope(u);
+ const approved=await mongoose.connection.transaction(async session=>{
+  const eligible=await Sheet.find({tenantId:u.tenantId,_id:{$in:ids},status:'Pending',$and:[scope,{employeeId:{$ne:u.employeeId}}]}).select('_id').session(session);
+  const keys=eligible.map(x=>x._id);
+  if(keys.length!==new Set(ids.map(String)).size)fail(409,'Some selected sheets are no longer eligible. Refresh and try again.');
+  await Sheet.updateMany({_id:{$in:keys},tenantId:u.tenantId,status:'Pending'},{$set:{status:'Approved',approverId:u._id,rejectReason:''}},{session});
+  await Audit.create(keys.map(id=>({tenantId:u.tenantId,userId:u._id,action:'updated timesheet status',details:{timesheetId:id,to:'Approved'}})),{session});
+  return keys;
+ });res.json({approved});
+});
+
 // Approve/Reject
 router.put('/:id/status',
   authMiddleware,

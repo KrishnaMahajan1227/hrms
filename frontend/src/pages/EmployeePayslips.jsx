@@ -2,6 +2,7 @@ import { downloadFile } from '../downloadFile';
 import { apiBase } from '../api';
 import { useEffect, useState } from 'react';
 import { Container, Card, Table, Button, Alert, Spinner, Badge } from 'react-bootstrap';
+import useQuietRefresh from '../components/useQuietRefresh';
 import axios from 'axios';
 import ProtectedRoute from '../components/ProtectedRoute';
 
@@ -15,13 +16,15 @@ export default function EmployeePayslips() {
   const [err, setErr] = useState('');
 
   const load = async () => {
-    setLoading(true); setErr('');
+    setErr('');
     try {
       const res = await axios.get(api('/api/payroll/my'), authHeaders());
       setRows(Array.isArray(res.data) ? res.data : []);
     } catch (e) { setErr(e?.response?.data?.message || 'Failed'); }
     finally { setLoading(false); }
   };
+
+  useQuietRefresh(load,!loading);
 
   const exportMineCSV = async (cycleId) => {
     await downloadFile(api(`/api/payroll/cycles/${cycleId}/export?mine=true`), `payslip_${cycleId}.csv`);

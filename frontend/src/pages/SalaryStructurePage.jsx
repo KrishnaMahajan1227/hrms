@@ -1,3 +1,4 @@
+import { localDay } from '../localDate.mjs';
 import { apiBase } from '../api';
 // src/pages/SalaryStructurePage.jsx
 import { useEffect, useState } from 'react';
@@ -31,7 +32,7 @@ export default function SalaryStructurePage() {
   });
 
   const load = async () => {
-    setLoading(true); setErr(''); setMsg('');
+    setErr('');
     try {
       const [emps, structs] = await Promise.all([
         axios.get(api('/api/employees'), authHeaders()),
@@ -55,7 +56,7 @@ export default function SalaryStructurePage() {
     try {
       const payload = {
         ...form,
-        effectiveFrom: form.effectiveFrom || new Date().toISOString().slice(0,10),
+        effectiveFrom: form.effectiveFrom || localDay(new Date()),
         basicMonthly: Number(form.basicMonthly || 0),
         hraMonthly: Number(form.hraMonthly || 0),
         specialMonthly: Number(form.specialMonthly || 0),

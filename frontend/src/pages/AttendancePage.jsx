@@ -1,3 +1,4 @@
+import { localDay as ymd, localMinute, punchInstant } from '../localDate.mjs';
 import { apiBase } from '../api';
 import { useCallback, useState, useEffect, useContext, useMemo, useRef } from 'react';
 import {
@@ -5,6 +6,10 @@ import {
   Row, Col, Form, Modal, Badge, ProgressBar
 } from 'react-bootstrap';
 import axios from 'axios';
+import { useSearchParams } from 'react-router-dom';
+import useQuietRefresh from '../components/useQuietRefresh';
+import { ViewSwitch } from '../components/PersonalView';
+import StaffProfile from '../components/StaffProfile';
 import ProtectedRoute from '../components/ProtectedRoute';
 import { AuthContext } from '../context/authContext';
 import '../styles/AttendancePage.css'; // <-- scoped stylesheet
@@ -15,7 +20,6 @@ const authHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.ge
 const STATUS_BADGE = { Present: 'success', 'Half-Day': 'warning', 'On-Leave': 'info', Absent: 'secondary' };
 
 const pad = (n) => String(n).padStart(2, '0');
-const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const hhmmssFromMs = (ms) => {
   if (ms < 0) ms = 0;
   const h = Math.floor(ms / 3600000);
@@ -27,12 +31,16 @@ const hhmmssFromMs = (ms) => {
 export default function AttendancePage() {
   const { user } = useContext(AuthContext) || {};
   const role = user?.role || '';
-  const [personal, setPersonal] = useState(false);
-  const isEmployee = role === 'Employee' || personal;
+  const [params,setParams] = useSearchParams();
+  const isEmployee = role==='Employee' || params.get('view')!=='team';
+  const linked = Boolean(user?.employeeId);
   const canHR = role === 'Admin' || role === 'HR';
 
   // Common
-  const [rows, setRows] = useState([]);
+  const [personalRows,setPersonalRows] = useState([]);
+  const [teamRows,setTeamRows] = useState([]);
+  const rows = isEmployee ? personalRows : teamRows;
+  const [punchReady,setPunchReady] = useState(false);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
@@ -49,7 +57,7 @@ export default function AttendancePage() {
 
   // Live timer
   const [liveMs, setLiveMs] = useState(0);
-  const timerRef = useRef(null);
+  const inFlight = useRef(null);
 
   // HR/Manager filters + modal
   const [f, setF] = useState({ from: '', to: '', employeeId: '', status: '' });
@@ -64,83 +72,53 @@ export default function AttendancePage() {
     type: 'Casual', date: '', isMulti: false, startDate: '', endDate: '', isHalfDay: false, halfDaySession: '', reason: ''
   });
 
-  // -------- loaders --------
-  const loadEmployeeContext = useCallback(async () => {
-    try {
-      const [meRes, todayRes] = await Promise.all([
-        axios.get(api('/api/employees/me'), authHeaders()),
-        axios.get(api('/api/attendance/me/today'), authHeaders()),
-      ]);
-      setMe(meRes.data || null);
-      const t = todayRes.data || null;
-      setToday(t);
-
-      if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-      if (t?.clockIn && !t?.clockOut) {
-        const start = new Date(t.clockIn).getTime();
-        const tick = () => setLiveMs(Date.now() - start);
-        tick();
-        timerRef.current = setInterval(tick, 1000);
-      } else setLiveMs(0);
-    } catch { /* Keep the page usable when supplemental data is unavailable. */ }
-  }, []);
-
-  const loadAttendanceRange = useCallback(async (from, to, targetEmployeeId) => {
-    const qs = new URLSearchParams();
-    if (from) qs.set('from', from);
-    if (to) qs.set('to', to);
-    if (targetEmployeeId) qs.set('targetEmployeeId', targetEmployeeId);
-    if (f.status) qs.set('status', f.status);
-    const res = await axios.get(api(`/api/attendance${qs.toString() ? `?${qs}` : ''}`), authHeaders());
-    return Array.isArray(res.data) ? res.data : [];
-  }, [f.status]);
-
-  const loadCalendarData = useCallback(async () => {
-    const mStart = new Date(month);
-    const mEnd = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-    const start = new Date(mStart); start.setDate(start.getDate() - start.getDay());
-    const end = new Date(mEnd); end.setDate(end.getDate() + (6 - end.getDay()));
-    const fromStr = ymd(start), toStr = ymd(end);
-
-    const att = await loadAttendanceRange(fromStr, toStr, user?.employeeId);
-    setRows(att);
-
-    try {
-      const employeeLocation = me?.location;
-      const holQS = employeeLocation ? `from=${fromStr}&to=${toStr}&location=${encodeURIComponent(employeeLocation)}` : `from=${fromStr}&to=${toStr}`;
-      const hRes = await axios.get(api(`/api/holidays?${holQS}`), authHeaders());
-      setHolidays(Array.isArray(hRes.data) ? hRes.data : []);
-    } catch { setHolidays([]); }
-
-    try {
-      const lRes = await axios.get(api(`/api/leaves/me?from=${fromStr}&to=${toStr}`), authHeaders());
-      setLeaves(Array.isArray(lRes.data) ? lRes.data : []);
-    } catch { setLeaves([]); }
-  }, [month, loadAttendanceRange, me?.location, user?.employeeId]);
-
-  const loadManagementData = useCallback(async () => {
-    const qs = new URLSearchParams();
-    if (f.from) qs.set('from', f.from);
-    if (f.to) qs.set('to', f.to);
-    if (f.employeeId) qs.set('targetEmployeeId', f.employeeId);
-    if (f.status) qs.set('status', f.status);
-    const res = await axios.get(api(`/api/attendance${qs.toString() ? `?${qs}` : ''}`), authHeaders());
-    setRows(Array.isArray(res.data) ? res.data : []);
-    const empRes = await axios.get(api('/api/employees'), authHeaders());
-    setEmployees(Array.isArray(empRes.data) ? empRes.data : []);
-  }, [f]);
-
   const load = useCallback(async () => {
-    setLoading(true); setErr(''); setMsg('');
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const config = { ...authHeaders(), signal:controller.signal };
+    const get = (path, params) => axios.get(api(path),{...config,params}).then(res=>res.data);
     try {
-      if (isEmployee) { await loadEmployeeContext(); await loadCalendarData(); }
-      else { await loadManagementData(); }
-    } catch (e) { setErr(e?.response?.data?.message || 'Failed to load'); }
-    finally { setLoading(false); }
-  }, [isEmployee, loadEmployeeContext, loadCalendarData, loadManagementData]);
-
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => () => { if (timerRef.current) clearInterval(timerRef.current); }, []);
+      if (isEmployee) {
+        if (!user?.employeeId) return;
+        const start = new Date(month); start.setDate(1-start.getDay());
+        const end = new Date(month.getFullYear(), month.getMonth()+1, 0);
+        end.setDate(end.getDate()+6-end.getDay());
+        const range = {from:ymd(start),to:ymd(end)};
+        const [profile,record,attendance] = await Promise.all([
+          get('/api/employees/me'), get('/api/attendance/me/today'),
+          get('/api/attendance',{...range,targetEmployeeId:user.employeeId}),
+        ]);
+        if (controller.signal.aborted) return;
+        setMe(profile); setToday(record || null); setPunchReady(true); setPersonalRows(attendance);
+        if (user.modules?.includes('LeaveManagement')) {
+          const [holidayRows,leaveRows] = await Promise.all([
+            get('/api/holidays',{...range,location:profile.location}),get('/api/leaves/me',range),
+          ]);
+          if (controller.signal.aborted) return;
+          setHolidays(holidayRows); setLeaves(leaveRows);
+        }
+      } else {
+        const [records,people] = await Promise.all([
+          get('/api/attendance',{from:f.from || undefined,to:f.to || undefined,status:f.status || undefined,targetEmployeeId:f.employeeId || undefined}),
+          get('/api/employees'),
+        ]);
+        if (controller.signal.aborted) return;
+        setTeamRows(records); setEmployees(people);
+      }
+      setErr('');
+    } catch (error) {
+      if (!controller.signal.aborted) setErr(error.response?.data?.message || 'Attendance could not be updated.');
+    } finally { if (!controller.signal.aborted) setLoading(false); }
+  },[isEmployee,month,user?.employeeId,user?.modules,f]);
+  useEffect(()=>{load();return ()=>inFlight.current?.abort();},[load]);
+  useQuietRefresh(load,!busy && !loading && !showAdmin && !showLeave && !showWFH && !showOD);
+  useEffect(()=>{
+    if (!isEmployee || !today?.clockIn || today.clockOut) return;
+    const tick = ()=>setLiveMs(Math.max(0,Date.now()-new Date(today.clockIn).getTime()-(today.breaks||[]).reduce((s,b)=>s+Math.max(0,(b.end?new Date(b.end).getTime():Date.now())-new Date(b.start).getTime()),0)));
+    tick(); const timer = setInterval(tick,1000);
+    return ()=>clearInterval(timer);
+  },[isEmployee,today?.clockIn,today?.clockOut,today?.breaks]);
 
   // -------- punch --------
   const getLocation = () => new Promise((resolve) => {
@@ -155,11 +133,12 @@ export default function AttendancePage() {
   const punch = async (type) => {
     setBusy(true); setErr(''); setMsg('');
     try {
-      const loc = await getLocation();
-      await axios.post(api(`/api/attendance/${type}`), { method: 'web', location: loc }, authHeaders());
-      setMsg(type === 'punch-in' ? 'Punched In' : 'Punched Out');
-      await loadEmployeeContext();
-      await loadCalendarData();
+      const loc = type.startsWith('punch') ? await getLocation() : '';
+      inFlight.current?.abort();
+      const {data:record} = await axios.post(api(`/api/attendance/${type}`), { method: 'web', location: loc }, authHeaders());
+      setMsg({'punch-in':'Checked in','punch-out':'Checked out','break-start':'Break started','break-end':'Break ended'}[type]);
+      setToday(record);
+      await load();
     } catch (e) { setErr(e?.response?.data?.message || 'Failed'); }
     finally { setBusy(false); }
   };
@@ -287,7 +266,12 @@ export default function AttendancePage() {
   const saveAdmin = async (e) => {
     e.preventDefault(); setBusy(true); setErr(''); setMsg('');
     try {
-      await axios.post(api('/api/attendance/admin/upsert'), formAdmin, authHeaders());
+      const { original, ...values } = formAdmin;
+      await axios.post(api('/api/attendance/admin/upsert'), {
+        ...values,
+        clockIn: punchInstant(values.clockIn, original?.clockIn),
+        clockOut: punchInstant(values.clockOut, original?.clockOut),
+      }, authHeaders());
       setMsg('Attendance saved'); setShowAdmin(false); await load();
     } catch (e) { setErr(e?.response?.data?.message || 'Save failed'); }
     finally { setBusy(false); }
@@ -302,7 +286,7 @@ export default function AttendancePage() {
     setBusy(true); setErr(''); setMsg('');
     try {
       const employeeId = me?._id;
-      if (!employeeId) throw new Error('Employee profile not loaded. Please refresh and try again.');
+      if (!employeeId) throw new Error('Your employee profile is still opening. Try again in a moment.');
       const leaveType = toBackendLeaveType(payload.type);
       const startDate = payload.isMulti ? payload.startDate : payload.date;
       const endDate   = payload.isMulti ? payload.endDate   : payload.date;
@@ -316,7 +300,7 @@ export default function AttendancePage() {
       setMsg('Request submitted');
       setShowLeave(false); setShowWFH(false); setShowOD(false);
       setApply({ ...apply, date: '', startDate: '', endDate: '', reason: '', isHalfDay: false, halfDaySession: '' });
-      await loadCalendarData();
+      await load();
     } catch (e) {
       setErr(e?.response?.data?.message || e.message || 'Request failed');
     } finally { setBusy(false); }
@@ -342,40 +326,46 @@ export default function AttendancePage() {
   }, [rows]);
 
   return (
-    <ProtectedRoute roles={['Admin','HR','Manager','Employee']} modules={['Attendance']}>{role !== 'Employee' && user?.employeeId && <button className="btn btn-outline-secondary mb-3" onClick={() => setPersonal(value => !value)}>{personal ? 'View team attendance' : 'My attendance and punches'}</button>}
+    <ProtectedRoute roles={['Admin','HR','Manager','Employee']} modules={['Attendance']}>
       <div className="attn-pro">
         <Container className="attn-container">
           <div className="attn-header">
             <div>
-              <h2 className="attn-title">Attendance</h2>
+              <small className="section-kicker">{isEmployee ? 'My workspace' : 'People operations'}</small>
+              <h1 className="attn-title">Attendance</h1>
               
             </div>
+            {role!=='Employee' && <ViewSwitch name="attendance" mine={isEmployee} disabled={busy}
+              onChange={mine=>setParams(mine?{}:{view:'team'},{replace:true})}/>}
           </div>
 
-          {err && <Alert variant="danger" className="attn-alert">{err}</Alert>}
+          {err && !showAdmin && <Alert variant="danger" className="attn-alert">{err}</Alert>}
           {msg && <Alert variant="success" className="attn-alert">{msg}</Alert>}
 
+          {isEmployee && !linked && (role==='Employee' ? <p>Ask HR to link your employee profile to this login.</p> : <StaffProfile/>)}
           {/* EMPLOYEE DASHBOARD */}
-          {isEmployee && (
+          {isEmployee && linked && (
             <>
               {/* tiles */}
-              <Row className="g-3 mb-3">
+              <Row className="g-3 mb-3 attendance-actions">
                 <Col md={3}>
                   <Card className="attn-card h-100">
                     <Card.Body>
                       <div className="d-flex justify-content-between align-items-center">
-                        <h6 className="mb-0">Today</h6>
+                        <h2 className="attn-shift-title">Today’s shift</h2>
                         {today?.status && <Badge bg={STATUS_BADGE[today.status] || 'secondary'}>{today.status}</Badge>}
                       </div>
                       <div className="small text-muted mt-1">In: {today?.clockIn ? new Date(today.clockIn).toLocaleTimeString() : '—'}</div>
                       <div className="small text-muted">Out: {today?.clockOut ? new Date(today.clockOut).toLocaleTimeString() : '—'}</div>
                       <div className="mt-2 fw-semibold">
                         Hours: {today?.clockIn && !today?.clockOut
-                          ? `${(Number(today.hoursWorked || 0) + (liveMs / 3600000)).toFixed(2)} (${hhmmssFromMs(liveMs)})`
+                          ? `${(liveMs / 3600000).toFixed(2)} (${hhmmssFromMs(liveMs)})`
                           : (today?.hoursWorked?.toFixed(2) || '0.00')}
                       </div>
+                      {today?.breakMinutes>0&&<small>Breaks: {Math.round(today.breakMinutes)} min</small>}
                       <div className="mt-2">
-                        {!today?.clockIn && <Button className="attn-btn-primary" onClick={() => punch('punch-in')} disabled={busy}>Punch In</Button>}
+                        {!today?.clockIn && <Button className="attn-btn-primary" onClick={() => punch('punch-in')} disabled={busy || !punchReady}>Punch In</Button>}
+                        {today?.clockIn && !today?.clockOut && <Button size='sm' variant='outline-secondary' className='me-2' disabled={busy} onClick={()=>punch(today.breaks?.some(b=>!b.end)?'break-end':'break-start')}>{today.breaks?.some(b=>!b.end)?'End break':'Start break'}</Button>}
                         {today?.clockIn && !today?.clockOut && <Button variant="danger" className="attn-btn-danger" onClick={() => punch('punch-out')} disabled={busy}>Punch Out</Button>}
                         {today?.clockIn && today?.clockOut && <Button variant="outline-secondary" disabled>Completed</Button>}
                       </div>
@@ -383,6 +373,7 @@ export default function AttendancePage() {
                   </Card>
                 </Col>
 
+                {user.modules.includes('LeaveManagement') && <>
                 <Col md={3}>
                   <Card className="attn-card h-100">
                     <Card.Body>
@@ -422,6 +413,7 @@ export default function AttendancePage() {
                     </Card.Body>
                   </Card>
                 </Col>
+                </>}
               </Row>
 
               {/* Monthly status + calendar */}
@@ -655,7 +647,7 @@ export default function AttendancePage() {
           )}
 
           {/* HR / MANAGER VIEW */}
-          {role !== 'Employee' && (
+          {!isEmployee && (
             <>
               <Card className="attn-card mb-3">
                 <Card.Body>
@@ -680,7 +672,7 @@ export default function AttendancePage() {
                       </Form.Select>
                     </Col>
                   </Row>
-                  {canHR && <div className="mt-3"><Button className="attn-btn-primary" onClick={() => { setFormAdmin({ employeeId: '', date: '', clockIn: '', clockOut: '', status: '', notes: '' }); setShowAdmin(true); }}>Add / Edit Attendance</Button></div>}
+                  {canHR && <div className="mt-3"><Button className="attn-btn-primary" onClick={() => { setFormAdmin({ employeeId: '', date: '', clockIn: '', clockOut: '', status: '', notes: '' }); setErr(''); setShowAdmin(true); }}>Add / Edit Attendance</Button></div>}
                 </Card.Body>
               </Card>
 
@@ -710,16 +702,17 @@ export default function AttendancePage() {
                               <td>{r.overtimeMins || 0}</td>
                               <td>{r.method}</td>
                               <td>{r.location}</td>
-                              {canHR && <td><Button size="sm" className="attn-btn-outline" onClick={() => {
+                              {canHR && <td><Button size="sm" className="attn-btn-outline" disabled={!r.employeeId?._id || r.employeeId._id===user.employeeId} title={r.employeeId?._id===user.employeeId?"Ask another reviewer to correct your attendance":undefined} onClick={() => {
                                 setFormAdmin({
                                   employeeId: r.employeeId?._id || '',
-                                  date: r.date ? new Date(r.date).toISOString().slice(0, 10) : '',
-                                  clockIn: r.clockIn ? new Date(r.clockIn).toISOString().slice(0, 16) : '',
-                                  clockOut: r.clockOut ? new Date(r.clockOut).toISOString().slice(0, 16) : '',
+                                  date: ymd(r.date),
+                                  original: {clockIn:r.clockIn,clockOut:r.clockOut},
+                                  clockIn: localMinute(r.clockIn),
+                                  clockOut: localMinute(r.clockOut),
                                   status: r.status || '',
                                   notes: r.notes || '',
                                 });
-                                setShowAdmin(true);
+                                setErr(''); setShowAdmin(true);
                               }}>Edit</Button></td>}
                             </tr>
                           )) : <tr><td colSpan={canHR ? 11 : 10}>No records</td></tr>}
@@ -735,15 +728,16 @@ export default function AttendancePage() {
                 <Modal.Header closeButton><Modal.Title>Save Attendance</Modal.Title></Modal.Header>
                 <Form onSubmit={saveAdmin}>
                   <Modal.Body>
+                    {err && <Alert variant="danger">{err}</Alert>}
                     <Row className="g-2">
                       <Col md={6}>
                         <Form.Label>Employee</Form.Label>
-                        <Form.Select value={formAdmin.employeeId} onChange={(e) => setFormAdmin({ ...formAdmin, employeeId: e.target.value })} required>
+                        <Form.Select disabled={Boolean(formAdmin.original)} value={formAdmin.employeeId} onChange={(e) => setFormAdmin({ ...formAdmin, employeeId: e.target.value })} required>
                           <option value="">Select</option>
-                          {employees.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+                          {employees.filter(e=>e._id!==user.employeeId).map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
                         </Form.Select>
                       </Col>
-                      <Col md={6}><Form.Label>Date</Form.Label><Form.Control type="date" value={formAdmin.date} onChange={(e) => setFormAdmin({ ...formAdmin, date: e.target.value })} required /></Col>
+                      <Col md={6}><Form.Label>Date</Form.Label><Form.Control type="date" disabled={Boolean(formAdmin.original)} value={formAdmin.date} onChange={(e) => setFormAdmin({ ...formAdmin, date: e.target.value })} required /></Col>
                       <Col md={6}><Form.Label>Clock In</Form.Label><Form.Control type="datetime-local" value={formAdmin.clockIn} onChange={(e) => setFormAdmin({ ...formAdmin, clockIn: e.target.value })} /></Col>
                       <Col md={6}><Form.Label>Clock Out</Form.Label><Form.Control type="datetime-local" value={formAdmin.clockOut} onChange={(e) => setFormAdmin({ ...formAdmin, clockOut: e.target.value })} /></Col>
                       <Col md={6}>

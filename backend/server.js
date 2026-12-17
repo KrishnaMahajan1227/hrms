@@ -2,7 +2,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 mongoose.set('transactionAsyncLocalStorage', true);
-require('dotenv').config({ quiet: true });
+require('dotenv').config({ quiet: true, path: require('node:path').join(__dirname,'.env') });
 process.env.TZ ||= 'Asia/Kolkata';
 const cors = require('cors');
 const cron = require('node-cron');
@@ -51,7 +51,7 @@ app.use('/api',(req,res,next)=>{
 
 // ---------- Health ----------
 app.get('/api', (req, res) => {
-  res.json({ message: 'HR ERP API is running' });
+  res.json({ message: 'HR ERP API is running', release: 'hr-suite-2026.12.17', database: mongoose.connection.readyState===1?'connected':'unavailable' });
 });
 
 // ---------- API Routes ----------
@@ -65,6 +65,7 @@ app.use('/api/org-structure', orgStructureRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/leaves', leaveRoutes);
 app.use('/api/timesheets', timesheetRoutes);
+app.use('/api/projects', require('./routes/projects'));
 app.use('/api/jobs', jobsRoutes);
 app.use('/api/candidates', candidatesRoutes);
 app.use('/api/onboarding', onboardingRoutes);
@@ -76,13 +77,15 @@ app.use('/api/payroll', require('./routes/payroll'));
 app.use('/api/performance', require('./routes/performance'));
 
 
-if (process.env.NODE_ENV === 'production') {
-  const path = require('node:path');
-  const dist = path.resolve(__dirname, '../frontend/dist');
+const path = require('node:path');
+const dist = path.resolve(__dirname, '../frontend/dist');
+const hasFrontend = require('node:fs').existsSync(path.join(dist,'index.html'));
+if (hasFrontend && process.env.NODE_ENV !== 'test') {
   app.use((_req,res,next)=>{res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");next();});
   app.use(express.static(dist, { index: false }));
   app.get(/^(?!\/api(?:\/|$)).*/, (req, res, next) => {
     if (path.extname(req.path) || !req.accepts('html')) return next();
+    res.set('Cache-Control','no-cache');
     res.sendFile(path.join(dist, 'index.html'));
   });
 }
@@ -98,11 +101,18 @@ app.use((err, req, res, next) => {
   if (err.name === 'CastError' || err.name === 'ValidationError') {
     return res.status(400).json({ message: 'Invalid request data' });
   }
+  if(err.name==='VersionError') return res.status(409).json({message:'This record changed. Reload and try again.'});
   if (err.code === 11000) {
     return res.status(409).json({ message: 'A record with those details already exists' });
   }
   const status = err.status || 500;
-  if (status >= 500) console.error('Request failed:', err.name);
+  if (status >= 500) {
+    // Do not log credentials, form contents, query strings or raw database messages.
+    const route = req.route?.path || 'unmatched';
+    const frame = String(err.stack || '').split('\n').find(line => line.includes(' at ') && !line.includes('node_modules'));
+    const reason = err instanceof ReferenceError && /^[\w$]+ is not defined$/.test(err.message) ? err.message : '';
+    console.error('Request failed:',req.method,req.baseUrl + route,err.name,reason,frame?.trim() || '');
+  }
   res.status(status).json({ message: status >= 500 ? 'Server error' : err.message });
 });
 
@@ -146,9 +156,23 @@ mongoose
     // ------------------------------------------------------------------
 
     const PORT = process.env.PORT || 5000;
-    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+    app.listen(PORT, (err) => {
+      if (err) {
+        console.error(err.code === 'EADDRINUSE'
+          ? `Port ${PORT} is in use. Stop the previous HR server or change PORT in backend/.env.`
+          : 'Could not start the HTTP server (' + err.code + ').');
+        process.exit(1);
+      }
+      console.log(hasFrontend && process.env.NODE_ENV!=='test'
+        ? `HR Suite is ready at http://localhost:${PORT}/`
+        : `API running on port ${PORT}. Use Vite or put the frontend build at ../frontend/dist.`);
+    });
   })
   .catch((err) => {
-    console.error('Database startup failed:', err.message.includes('transactional approvals') ? err.message : err.name);
+    const hint = err.code===18?'MongoDB authentication failed. Check your database credentials.':
+      err.code===11000?'An existing duplicate prevents creation of a unique index. Check your database indexes.':
+      err.name==='MongooseServerSelectionError'?'Check MONGO_URI, database availability, replica set and Atlas IP access.':
+      err.name==='Error' && /^(A MongoDB|Platform email|Use at |Enter a new)/.test(err.message)?err.message:err.name;
+    console.error('Database startup failed:',hint);
     process.exit(1);
   });

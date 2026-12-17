@@ -4,8 +4,7 @@ const { body, param, validationResult } = require('express-validator');
 const mongoose = require('mongoose');
 
 const Employee = require('../models/Employee');
-const Goal = require('../models/Goal');
-const goalFields = body => Object.fromEntries(['title','description','ownerType','ownerId','weight','progress','status','startDate','endDate','parentGoalId'].filter(k=>Object.hasOwn(body,k)).map(k=>[k,body[k]]));
+const {createGoal,updateGoal,listMyGoals,listGoals,forReviews}=require('./goals');
 const ReviewTemplate = require('../models/ReviewTemplate');
 const ReviewCycle = require('../models/ReviewCycle');
 const Review = require('../models/Review');
@@ -111,71 +110,20 @@ const vGenerateReviews = [
 const vReviewId = [param('id').isMongoId()];
 const vPeerAdd = [body('peerIds').isArray({ min: 1 })];
 
-// was: body('ratings').isArray({ min: 1 })
-const vSelfSubmit    = [ body('ratings').isArray(), body('comments').optional().isString() ];
-const vManagerSubmit = [ body('ratings').isArray(), body('comments').optional().isString() ];
-const vPeerSubmit    = [ body('ratings').isArray(), body('comments').optional().isString(), body('peerId').optional().isMongoId() ];
+const ratingRules = () => [
+  body('ratings').isArray({ min: 1 }).bail().custom(rows =>
+    rows.every(r => typeof r?.key === 'string' && r.key.trim() &&
+      ['number','string'].includes(typeof r.score) && Number(r.score) >= 1 && Number(r.score) <= 5)
+    && new Set(rows.map(r => r.key.trim())).size === rows.length
+  ).withMessage('Choose a rating from 1 to 5 for each area.'),
+  body('comments').optional().isString()
+];
+const vSelfSubmit = ratingRules();
+const vManagerSubmit = ratingRules();
+const vPeerSubmit = [...ratingRules(), body('peerId').optional().isMongoId()];
 
 
 const vFinalize = [body('finalRating').isNumeric().custom((v) => v >= 1 && v <= 5), body('notes').optional().isString()];
-
-/* ---------------- goals ---------------- */
-const createGoal = async (req, res) => {
-  if (!assertValid(req, res)) return;
-  try {
-    const { tenantId } = req.user;
-    const g = await Goal.create({ ...goalFields(req.body), tenantId });
-    res.status(201).json(g);
-  } catch (e) {
-    console.error('createGoal', e);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
-
-const updateGoal = async (req, res) => {
-  if (!assertValid(req, res)) return;
-  try {
-    const { tenantId } = req.user;
-    const { id } = req.params;
-    const g = await Goal.findOneAndUpdate({ _id: id, tenantId }, { $set: goalFields(req.body) }, { new: true, runValidators:true });
-    if (!g) return res.status(404).json({ message: 'Goal not found' });
-    res.json(g);
-  } catch (e) {
-    console.error('updateGoal', e);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
-
-const listMyGoals = async (req, res) => {
-  try {
-    const { tenantId, employeeId } = req.user;
-    if (!employeeId) return res.json([]);
-    const rows = await Goal.find({
-      tenantId,
-      $or: [{ ownerType: 'Employee', ownerId: employeeId }, { ownerType: 'Company' }],
-      status: 'Active',
-    }).sort({ createdAt: -1 });
-    res.json(rows);
-  } catch (e) {
-    console.error('listMyGoals', e);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
-
-const listGoals = async (req, res) => {
-  try {
-    const { tenantId } = req.user;
-    const { ownerType, ownerId } = req.query || {};
-    const q = { tenantId };
-    if (ok(ownerType)) q.ownerType = ownerType;
-    if (ok(ownerId)) q.ownerId = ownerId;
-    const rows = await Goal.find(q).sort({ createdAt: -1 });
-    res.json(rows);
-  } catch (e) {
-    console.error('listGoals', e);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
 
 /* ---------------- cycles ---------------- */
 const createCycle = async (req, res) => {
@@ -351,29 +299,18 @@ const generateReviews = async (req, res) => {
 };
 
 const myReviews = async (req, res) => {
-  try {
-    const { tenantId, employeeId } = req.user;
-    if (!employeeId) return res.json([]);
-    const rows = await Review.find({ tenantId, employeeId }).populate('cycleId').sort({ createdAt: -1 });
-    res.json(rows);
-  } catch (e) {
-    console.error('myReviews', e);
-    res.status(500).json({ message: 'Server error' });
-  }
+  const { tenantId, employeeId }=req.user;
+  if (!employeeId) return res.json([]);
+  const rows=await Review.find({tenantId,employeeId}).populate({path:'cycleId',populate:{path:'templateId'}}).sort({createdAt:-1}).lean();
+  res.json(await forReviews(rows.filter(r=>r.cycleId&&r.cycleId.status!=='Draft'),tenantId));
 };
 
-const teamReviews = async (req, res) => {
-  try {
-    const { tenantId } = req.user;
-    const rows = await Review.find({ tenantId, ...await managerScope(req.user) })
-      .populate('employeeId', 'name department designation')
-      .populate('cycleId')
-      .sort({ createdAt: -1 });
-    res.json(rows);
-  } catch (e) {
-    console.error('teamReviews', e);
-    res.status(500).json({ message: 'Server error' });
-  }
+const teamReviews = async (req,res) => {
+  const {tenantId}=req.user;
+  const rows=await Review.find({tenantId,...await managerScope(req.user)})
+    .populate('employeeId','name department designation').populate({path:'cycleId',populate:{path:'templateId'}})
+    .sort({createdAt:-1}).lean();
+  res.json(await forReviews(rows,tenantId));
 };
 
 const addPeers = async (req, res) => {
@@ -395,7 +332,7 @@ const addPeers = async (req, res) => {
       if (mongoose.Types.ObjectId.isValid(pid)) unique.add(String(pid));
     });
 
-    rev.peers = Array.from(unique).map((pid) => ({ peerId: pid }));
+    for (const pid of unique) if(!rev.peers.some(p=>String(p.peerId)===pid)) rev.peers.push({peerId:pid});
     await rev.save();
 
     res.json(rev);
@@ -425,6 +362,9 @@ const submitSelf = async (req, res) => {
   const comments = typeof req.body.comments === 'string' ? req.body.comments : '';
 
   if (!['Pending','Self_Submitted'].includes(rev.status) || !await ReviewCycle.exists({ _id: rev.cycleId, tenantId, status: 'Open' })) return res.status(409).json({ message: 'Self review is locked' });
+  const cycle=await ReviewCycle.findOne({_id:rev.cycleId,tenantId}).lean();
+  const [summary]=await forReviews([{employeeId,cycleId:cycle}],tenantId);
+  rev.goalSnapshot=summary.goals;
   rev.self = { ratings, comments, submittedAt: new Date() };
   if (rev.status === 'Pending') rev.status = 'Self_Submitted';
   await rev.save();
@@ -484,6 +424,7 @@ const finalize = async (req, res) => {
     const rev = await Review.findOne({ _id: id, tenantId }).populate('cycleId');
     if (!rev) return res.status(404).json({ message: 'Review not found' });
 
+    if(String(rev.employeeId)===String(req.user.employeeId)) return res.status(403).json({message:'Another reviewer must finalize your rating.'});
     if (rev.cycleId.status !== 'Calibration' || !['Manager_Submitted','Calibrated'].includes(rev.status)) return res.status(409).json({ message: 'Final ratings require a manager review in calibration' });
     const tmpl = await ReviewTemplate.findOne({_id:rev.cycleId.templateId,tenantId}).lean();
     const Q = flatQuestions(tmpl || { sections: [] });
@@ -545,7 +486,7 @@ const adminListReviews = async (req, res) => {
 };
 
 const managerListReviews = async (req, res) => {
-  // NOTE: scope to manager’s team later by managerId/team logic.
+
   const { tenantId } = req.user;
   const { cycleId, employeeId, status } = req.query || {};
   const q = { tenantId };

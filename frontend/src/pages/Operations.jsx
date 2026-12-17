@@ -93,7 +93,7 @@ export default function Operations({ section }) {
     <button className="secondary-action" disabled={loading || busy} onClick={() => {setError('');load();}}>Refresh</button></header>
     {error && <p role="alert" className="alert alert-danger">{error}</p>}
     {notice && <p role="status" className="alert alert-success">{notice}</p>}
-    {loading && <small role="status">Loading…</small>}
+    {loading && !data && <small role="status">Loading…</small>}
     {section==='insights' && data && <Insights data={data}/>}
     {section==='audit' && data && <section className="work-panel"><h2>Recorded activity</h2>
       {data.items.length===0 && <p>No activity recorded yet.</p>}

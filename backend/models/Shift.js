@@ -5,6 +5,7 @@ const shiftSchema = new mongoose.Schema({
   name: { type: String, required: true },          // e.g. "Day Shift"
   startTime: { type: String, required: true },     // "09:00" (24h)
   endTime: { type: String, required: true },       // "17:00"
+  isDefault: { type:Boolean, default:false },
   gracePeriodMins: { type: Number, default: 15 },  // late grace period
   location: { type: String, default: '' },         // optional: office/site
 

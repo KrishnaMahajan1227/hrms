@@ -8,7 +8,7 @@ const {
   getMe,
 } = require('../controllers/authController');
 
-const {passwordError}=require('../../shared/password.mjs');
+const {passwordError}=require('../utils/password.mjs');
 const limit=require('../middlewares/authLimit');
 const User=require('../models/User');
 router.post('/register',(_req,res)=>res.status(410).json({message:'Account activation has been removed. Sign in with your work email and password.'}));

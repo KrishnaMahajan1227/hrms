@@ -26,7 +26,7 @@ const authMiddleware = async (req, res, next) => {
     return res.status(401).json({code:'SESSION_INVALID',message:'Workspace access is unavailable'});
   }
   const employee = await Employee.findOne({ userId: user._id, tenantId: user.tenantId }).select('_id');
-  req.user = { ...user, employeeId: employee?._id || null };
+  req.user = { ...user, modules:require('../utils/workforce').effectiveModules(user), employeeId: employee?._id || null };
   next();
 };
 

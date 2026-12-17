@@ -1,13 +1,14 @@
 @echo off
 setlocal
-where node.exe >nul 2>nul
+pushd "%~dp0" || exit /b 1
+where node >nul 2>&1
 if errorlevel 1 (
-  echo Install Node.js 22.12 or newer, then reopen this launcher.
+  echo Install Node.js 22.20 or later with npm, then try again.
   pause
   exit /b 1
 )
-node "%~dp0start-hr.cjs"
-if errorlevel 1 (
-  pause
-  exit /b 1
-)
+node "start.cjs"
+set "result=%errorlevel%"
+popd
+if not "%result%"=="0" pause
+exit /b %result%

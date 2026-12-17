@@ -141,3 +141,30 @@ body .attn-calendar .badge {white-space:normal;overflow-wrap:anywhere}
   body .attn-calendar .attn-day__head .badge {font-size:.58rem;padding:.13rem}
   body .attn-pro .attn-calendar__card-body {min-height:0}
 }
+body .personal-desk {display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;background:white;border:1px solid var(--stroke);border-left:3px solid #54799a;border-radius:9px;padding:.85rem 1rem;margin-bottom:1rem}
+.section-kicker {display:block;color:#526981;font-size:.7rem;font-weight:650;letter-spacing:.055em;text-transform:uppercase}
+body .personal-desk h2 {font-size:1.03rem;margin:.15rem 0 0}
+.personal-desk nav,.personal-switch,.workspace-actions {display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+body .personal-desk nav a {display:inline-flex;gap:.55rem;align-items:center;padding:.35rem .65rem;color:#263f5a;background:#f5f8fc;border:1px solid #d9e2ed;border-radius:6px;font-size:.83rem;font-weight:570;text-decoration:none}
+.personal-desk nav a:hover {border-color:#7894b1}
+.personal-desk nav a span {color:#526d88;font-size:.76rem}
+.personal-switch {padding:3px;gap:2px;background:#e8eef5;border:1px solid #d4deea;border-radius:8px}
+body .personal-switch button {font:600 .8rem/1.4 Inter,sans-serif;color:#445a74;border:0;background:transparent;padding:.35rem .65rem;border-radius:5px}
+body .personal-switch button[aria-pressed=true] {color:#203650;background:white;box-shadow:0 1px 3px #1d345324}
+body .app-shell__content .attn-header {align-items:center}
+body .app-shell__content .attn-header h1,.leave-corp__header h1 {margin-top:.2rem}
+body .app-shell__content .attendance-actions .card {border-radius:9px}
+body .app-shell__content .attendance-actions>div:first-child .card {background:#203750;border-color:#203750;color:#fff}
+body .attendance-actions>div:first-child .card .text-muted {color:#d4e1ec!important}
+body .attendance-actions>div:first-child .card .btn:not(:disabled) {background:#f2f6fa;color:#223a55;border-color:#d2dfe9}
+body .attendance-actions h2.attn-shift-title {font-size:.98rem;margin:0;color:inherit}
+body .attendance-actions .btn {font-weight:600}
+body .attendance-actions>div:not(:first-child) .btn {background:#edf3f9;color:#274661;border:1px solid #ccd9e6}
+.profile-setup {max-width:48rem;border:1px solid var(--stroke);border-radius:9px;background:white;padding:1rem}
+.profile-setup h3 {font-size:1.05rem}.profile-setup p {color:var(--surface-muted)}
+.profile-setup form {display:flex;flex-wrap:wrap;gap:.75rem;align-items:end}
+.profile-setup label {display:grid;gap:.25rem;flex:1 1 11rem;font-size:.84rem}
+.profile-setup input,.profile-setup select {min-width:0;width:100%;padding:.35rem}
+.route-placeholder {height:.18rem;max-width:5rem;background:var(--stroke);border-radius:5px;animation:workspace-arrival .35s both}
+@keyframes workspace-arrival {0%,85%{opacity:0}100%{opacity:1}}
+@media(max-width:575px){.personal-desk nav {width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.personal-desk nav a {justify-content:space-between}.attendance-actions>div {flex:0 0 50%;width:50%}.attendance-actions>div:first-child,.attendance-actions>div:last-child {flex-basis:100%;width:100%}}

@@ -1,100 +1,70 @@
 # HR Suite
 
-This release contains the React frontend, Express backend, the compiled web app and the 12 original upload files. MongoDB holds accounts, employees, leave balances, attendance and payroll history. The supplied source archives contained no database export. Existing organisations can connect a restored copy of their database. The files under `private/uploads` retain their original names and are outside the web root.
+**Release hr-suite-2026.12.17** · React and Vite frontend · Express API · MongoDB
 
-**First installation:** Configure the database and signing secret below, install the backend dependencies, then run `npm run setup:superadmin` in `backend` before starting the service. Use the common login page to administer company registrations.
+The combined download contains both projects, their lockfiles, tests and the compiled interface. Keep the `backend` and `frontend` folders beside each other. If using the individual downloads, extract both to the same parent folder. Each archive already includes its named folder.
 
-## Employee departments and designations
+## Run with your current accounts
 
-In Organization Structure, HR or Admin can add a department and assign a designation to it, or select All departments for a shared designation. In Employee Master, select the department first, then choose the designation. A new company starts with common IT and corporate departments. Existing employee assignments remain available when editing. When upgrading an existing database, the application account needs permission to create and drop indexes for departments, designations and locations.
+1. Stop the previous HR Suite backend and Vite server. Back up your database and keep your previous project intact. This release uses the project's existing company initialization and index upgrade on startup.
+2. Extract the new package to a clean folder. Copy the **previous backend/.env** to **backend/.env**. Keep your original database name and JWT secret. Restore the contents of your old **backend/uploads** there if applicable. Credentials, employee files, development databases and node_modules are excluded. Leave the new frontend configuration at its defaults.
+3. Use Node.js 22.13+ or Node.js 24 with npm and MongoDB Atlas or a MongoDB replica set. Approvals and other transactions need replica set support. The first dependency install requires internet access.
+4. On Windows, double-click **Start-HR-Suite.cmd** in the combined folder, or **backend/Start-HR-Suite.cmd**. Leave the terminal open and wait for the ready message. The launcher installs backend packages on first use. On other systems or for a terminal start, run these commands from the combined folder.
 
-## Windows quick start
+```sh
+cd backend
+npm ci --omit=dev
+npm run configure
+npm run start:production
+```
 
-Extract the entire ZIP. The correct project folder contains **Start-HR.cmd**, **start-hr.cjs**, **backend** and **frontend** side by side. Launch **Start-HR.cmd** from that folder. It installs the locked backend dependencies, checks the database, provisions the platform account if needed and serves the compiled web app. Open the localhost address printed in the terminal. Node.js 22.12+ and a reachable MongoDB replica set are required.
+5. Open [HR Suite](http://localhost:5000) or the URL printed by the server if your PORT differs. Use the same login as before. The backend serves the bundled frontend on that port, including direct page refreshes. Opening index.html directly will bypass the server.
 
-For this update, extract the new release into a fresh folder and place your original **scripts.zip** beside **Start-HR.cmd** before the first launch. The launcher reads the backend .env from that archive locally, imports the database, signing and workspace settings and leaves an existing backend/.env intact. Alternatively, copy your existing backend/.env into place. Keep the original scripts.zip private. The ZIP contains only an example configuration. A fresh installation creates backend/.env with a generated signing secret and local connection. To connect your hosted database, edit MONGO_URI and relaunch. If an existing Superadmin has forgotten their password, stop the app, open PowerShell in the **new release folder** and run `Set-Location backend`, then `node .\scripts\setup-superadmin.js --reset-password`. This intentionally signs out existing Superadmin sessions.
+### Connection check
 
-The public entry is `/`. Signed-in company users enter `/dashboard` and Superadmin enters `/platform`. Visiting a permitted protected page while signed out returns you there after login. Explicit logout takes you to the common sign-in page.
+With the app running, open another terminal in `backend` and run `npm run check:running`. This checks the matching release, MongoDB connection and unauthenticated responses for 24 protected API paths. It makes no changes to your records. [API health](http://localhost:5000/api) should report `hr-suite-2026.12.17` and `connected` with the default port.
 
-## Run the packaged application
-
-Use Node.js 22.12 or newer and MongoDB running as a replica set or sharded cluster. Transactions keep approvals, leave balances and account provisioning consistent. The packaged frontend is ready to serve.
-
-1. In `backend`, copy `.env.example` to `.env`. Set `MONGO_URI` to your database connection, including the database name. Set `PUBLIC_TENANT_ID` to your case-sensitive workspace name if you want to accept job applications at `/apply`.
-2. Generate a signing secret with the command below and put its output in `JWT_SECRET`. Keep this value stable across restarts and instances.
-
-   ```sh
-   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-   ```
-
-3. From `backend`, run `npm ci --omit=dev`. For an optional administrator in a legacy workspace, temporarily add these four entries to the backend `.env`, fill in your details, then run `npm run provision:admin`. Remove the four entries after provisioning. An existing administrator can sign in directly.
-
-   ```dotenv
-   ADMIN_TENANT=
-   ADMIN_EMAIL=
-   ADMIN_NAME=
-   ADMIN_PASSWORD=
-   ```
-
-   Use at least 12 characters and at most 72 UTF-8 bytes for the password. The same command with `-- --reset-password` recovers the administrator account matching that tenant and email and signs out its sessions.
-
-4. Run `npm run start:production` from `backend`. Open `http://localhost:5000`. The same process serves the interface and `/api`. For a live domain, run it as a persistent Node service, place the service behind HTTPS, restrict access to MongoDB and enable database backups. Keep the backend working directory and the relative `../frontend/dist` path together.
-5. In **Employees**, create profiles and distribute their individual initial passwords privately. In **Team access**, select the appropriate role and assign reporting managers. Create a profile with the administrator’s login email if that administrator also needs personal attendance and leave. Staff can change their password under **My Workspace**.
-
-For a disposable local database with MongoDB Community Server and mongosh installed, create an empty data directory. Start `mongod --replSet rs0 --bind_ip 127.0.0.1 --dbpath <your-data-directory>`, then run `mongosh --eval "rs.initiate()"` in another terminal. The example connection uses this local replica set. Use your authenticated database connection for a hosted deployment.
-
-## Common login, company registration and employee sign-in
-
-With the backend database and signing secret configured, run `npm run setup:superadmin` from `backend`. At the hidden prompt enter your chosen initial password for **mahajankrishna2212@gmail.com**. You can also supply `SUPERADMIN_INITIAL_PASSWORD` privately on first server start, then remove it. Existing accounts keep their passwords on restart. Sign in at **/login**, set a different private password and sign in again to open **Company administration**. For operator recovery, run `npm run setup:superadmin -- --reset-password` on the backend host. It revokes existing platform sessions.
-
-1. A company representative selects **Register a company**, enters their company and contact details, and chooses a personal password.
-2. Superadmin verifies independently that the named contact submitted the request and approves the company.
-3. The owner signs in at **/login** with the same work email and password. If a pending registration predates this release or was created from the Superadmin dashboard, use **Approve with an initial password** and share that password privately with the verified owner.
-4. HR or Admin creates employees in **Employees** and privately provides their initial passwords. Employees sign in and set a personal password within seven days. Use **Team access** to assign the role and reporting manager.
-5. For deployment behind a reverse proxy, apply login traffic limits at the proxy as well. The app counts attempts by account and by connection IP. The packaged production web app and API run on the same origin.
-
-**Account recovery.** For an already approved owner who cannot sign in, Superadmin opens **Reset owner password** in the company directory and sets an initial password. For an employee, Admin uses **Team access → Reset password**. Resets revoke existing sessions. Each user signs in and replaces the initial password before accessing company data. The public registration form cannot reset an existing password.
-
-**Company administration.** Use **Add company** to create a pending registration. Pending and rejected registrations can be edited or deleted. Approved companies can be renamed, suspended, archived and restored. Total users includes activated, awaiting setup (including expired initial passwords), and individually disabled accounts. Counts describe accounts within each company. Company suspension blocks the whole workspace and preserves its account counts. The summary spans all companies, including those outside the current filter. Select **Refresh** to reload counts after changes made in another workspace.
-
-## Access and workflows
-
-| Access | Responsibilities |
+| Symptom | Check |
 | --- | --- |
-| Admin | Provisions accounts, grants work assignments, changes reporting lines, resets passwords, suspends access and operates HR workflows. |
-| HR | Maintains records, reviews leave at the first stage, publishes notices and reminders, manages recruiting, shifts, holidays, payroll and review cycles. |
-| Manager | Reviews direct reports’ timesheets, leave, attendance requests and performance. Has personal self-service when linked to an employee record. |
-| Employee | Punches in and out, logs time by project, requests leave and attendance corrections, selects optional holidays, views notices and accesses personal payslips and reviews. |
-| Recruiter | Employee self-service plus jobs, candidates, interviews, offers and hiring. Hiring creates a login and an onboarding checklist. |
-| Payroll specialist | Employee self-service plus salary structures, payroll cycles, registers and payslips. |
-| IT operations | Handles IT support, onboarding setup, equipment handover and equipment return at exit. |
-| Team lead and Delivery manager | Each has Manager access for their direct reports, including expense decisions and project handovers. |
-| Facilities coordinator | Handles workplace requests and confirms facilities clearance at exit. |
-| Security officer | Handles security requests and confirms access review at exit. |
-| Finance controller | Reviews approved claims, records reimbursement references and clears final settlement at exit. |
-| Internal auditor | Reads the timestamped activity log and uses personal employee services. |
-| Executive | Views aggregated headcount, attendance and outstanding work by department or category. |
+| Wrong backend or route missing | Stop the old Node and Vite processes. Start this matching pair in a clean folder. Use the printed URL and hard refresh. For a reverse proxy, forward /api and /api/* to this same backend without stripping /api. |
+| Port already in use | Stop the previous server or set an unused PORT in backend/.env and restart. |
+| Database startup failed | Check MONGO_URI, network/IP access, database account, index privileges and replica set. A standalone mongod cannot run the transaction workflows. |
+| Empty list | Verify that MONGO_URI still selects the original database, the company and role are correct, and the employee is linked to the login. Managers see their direct reports in team reviews. |
+| Missing profile | Admin and HR can set up departments and designations in Organization structure. Link your own work profile when prompted and check reporting managers in Employees. |
+| Temporary password | Change it on first sign-in. Use 12 or more characters and at most 72 UTF-8 bytes. Then sign in again. Ask your administrator to reissue expired access. |
 
-Use **Designation** for job titles such as developer, QA engineer, designer, DevOps engineer, intern or technical lead. Team access determines permissions independently of the job title. Choose one access profile per account. Team lead and Delivery manager use Manager permissions. The other specialist profiles retain Employee self-service. Notices can target everyone, a base role or a specific duty.
+## First use with an empty database
 
-- **Time and attendance.** An employee can submit several project entries per day. Submitted weeks lock for review. A rejected week reopens with feedback. Attendance supports overnight punch-out within 24 hours and reviewable corrections for missed punches.
-- **Leave.** Employees can request full or half days, work from home or on-duty time. HR reviews leave first, followed by the reporting manager or an administrator. Final approval debits applicable balances once. Optional holiday approval records paid leave for that employee independently of ordinary leave balances. Rejections preserve the reason. Employees can withdraw pending leave, attendance corrections and optional holiday selections. Once selected, an active optional holiday is protected from calendar changes that would invalidate the selection.
-- **Notices.** HR and administrators can schedule in-app notices and reminders by audience and expiry. The board and dashboard refresh every minute while open. The dashboard also shows incomplete timesheets and pending reviews.
-- **Service desk and expenses.** Employees file HR, IT, security, facilities and payroll enquiries. The assigned function takes ownership and records a resolution. For an INR expense claim, the reporting manager or administrator decides the claim and Finance records the reimbursement reference or returns it with a reason. The employee can file a revised claim. Reimbursement records reflect payments made through your company payment system. Dashboard reminders link reviewers to their queue.
-- **Exit clearance.** HR or Admin starts the checklist. The reporting manager, IT, security, facilities, finance and HR each record their clearance. An administrator can cover a missing reviewer. After the last working day is reached and all checks are recorded, an administrator completes the exit and disables the account. Reassign any direct reports first. New or rebuilt payroll cycles exclude employees whose completed exit predates the month.
-- **Recruitment.** Open **Jobs → Public careers page** to share the application link for your company. It lists the company’s open positions and routes applications to its recruiting team.
-- **Payroll.** Configure salary structures, review the monthly attendance summary, close the cycle, compute the run and check the generated payslips. Reconcile a representative cycle against your company payroll before issuing live payslips.
-- **Employee access.** Deactivation preserves records. Reassign a manager’s direct reports before changing or disabling that manager’s access. Password changes, account resets, role changes and logout revoke existing sessions.
-- **Company settings.** The initial leave balances are 10 casual, 7 sick and 90 maternity days. HR can set an employee’s available balance in **Leaves → Leave balances → Adjust**, including an opening allocation or annual rollover. Each adjustment records the previous balance and reason. Working-day counts use Monday to Friday and location-specific mandatory holidays. The attendance job runs at 23:59 India time while the server is running. Confirm these defaults and your salary policies before enrolling staff. For existing data, check the original attendance timezone against the configured server timezone.
+Skip this section when reusing your existing accounts. In `backend`, install packages and run `npm run configure` in an interactive terminal. Provide the Atlas or replica set URI with a database name. The utility generates a random JWT secret when creating a new file. Existing settings are preserved. The example environment file lists optional settings for separate hosting and public vacancies.
 
-## Frontend development and verification
+Run `npm run setup:superadmin` in that same folder. Enter a private initial password and use the platform email printed by the script. The project retains the original platform owner setting in `backend/utils/platform.js`. After starting the server, sign in and change the initial password. Use company registration on the landing page to request a workspace, then approve it with the platform account. Use a distinct company administrator email. Platform access and company access are separate.
 
-Run `npm ci` and `npm run dev` inside `frontend`, with `npm start` running in `backend`. Vite proxies /api from its development server to the port configured in backend/.env (default 5000). The frontend also uses same-origin /api with a legacy localhost VITE_API_URL. A separate hosted HTTPS API can be configured explicitly. After changing the frontend, run `npm run lint` and `npm run build` to regenerate the packaged web app.
+## How the updated workflows work
 
-Run the integration suite with `npm test` from `backend` after setting `TEST_MONGO_URI` to a dedicated test replica set. The suite creates and drops a uniquely named test database. The database account must permit both operations. With no test connection configured, the suite reports a skip.
+- **Attendance** opens immediately for employees. The employee menu, search and saved dashboard links also follow this behavior. Manager, HR and Admin retain their workspace dashboards.
+- **My goals** lets employees set personal goals and update progress. Under Team goals, managers assign goals to direct reports and provide feedback. HR and Admin can work across their company. Assigned goal details stay under reviewer control.
+- **Reviews** stay separate from goals. HR or Admin creates a cycle, generates reviews and opens the cycle. The employee submits ratings and the progress of personal goals overlapping the period is recorded with the review. A reviewer assesses the submission. HR or Admin moves to calibration, finalizes ratings and closes the cycle. Changes to a goal after submission do not rewrite that submitted snapshot.
+- **Notice board and Notifications** provide in-app delivery. Manager, HR and Admin can post now or schedule notices and reminders. Select everyone, a role, a reporting team, a department, a project, one person or several people. A team means employees linked to that reporting manager. Named and group selections use active linked employees when the post is created. Everyone and role audiences follow current accounts. Project choices for managers are limited to projects they own. Managers manage their posts. HR and Admin can moderate company posts. The bell refreshes during navigation, on focus and periodically.
+- **Timesheets** separate personal entries from team decisions. Pick a week, add time by day, save a draft and submit. Reviewers can approve or return entries. The entry footer keeps the primary actions visible. Forms, modal footers, payroll controls and bulk decisions have sticky actions where applicable. Row actions stay with their records.
+- **Account** has password visibility controls, confirmation and a password checklist. The landing page includes a role tour, workflow overview and help.
 
-The release was exercised with synthetic accounts. Checks cover authentication, reporting scope, the ten specialist and line-management assignments, concurrent leave requests, holiday selection, attendance corrections, timesheet decisions, review cycles, hiring retries, targeted reminders, service routing, expense decisions, withdrawal and cross-functional exit clearance. Production-mode browser checks cover role-specific screens, responsive layouts and payslip downloads.
+## Development and tests
 
-Cycle close refreshes attendance and freezes the reviewed payroll lines. Rebuilding an open cycle preserves manually adjusted earnings and deductions. Computing a completed run again returns the same payslips. The engine uses the salary structure effective on the 15th of the selected month.
+For live frontend editing start the backend, then in a second terminal run the following from the combined folder.
 
-Landing photograph by fauxels, via [Pexels](https://www.pexels.com/photo/people-working-3184650/).
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open [the Vite development server](http://localhost:5173). The Vite proxy uses the sibling backend PORT, defaulting to 5000. Set VITE_DEV_PROXY_TARGET only if you need another development target. Avoid copying an old frontend .env. For independently hosted frontends, set VITE_API_URL to the HTTPS API origin before building and CORS_ORIGINS on the API. Keep secrets out of VITE variables. For the packaged server, leave those frontend settings blank.
+
+- In frontend, run `npm run lint` and `npm run build`. The build replaces frontend/dist. Restart the backend if you built the frontend after first starting it.
+- In backend, use `npm ci` for development tools and `npm run dev` for automatic restarts. Run `npm test` with both source folders present. To include database tests set TEST_MONGO_URI in the shell to a dedicated disposable replica set. The workflow suite creates and drops a randomly named test database. It skips the database suite if the variable is absent. Keep production credentials out of the test environment.
+
+## Verification
+
+The release was tested with Node.js 24, a local MongoDB 7 replica set and synthetic accounts. All 40 automated tests passed with the database suite enabled. Checks covered tenant isolation, employee setup, roles, projects, attendance, leave, payroll, recruitment assignments, timesheets, targeted notices, goals, reviews, account recovery and exits. Frontend lint and production build passed.
+
+Chromium checks covered desktop and mobile navigation, first-login password change, employee creation, personal attendance routing, targeted delivery and read state, goal assignment, feedback, review calibration, timesheet submission and approval, and project creation. These checks used a separate test environment. They did not access your live records or run the Windows launcher on a Windows machine.

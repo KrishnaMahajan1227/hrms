@@ -99,7 +99,7 @@ export default function PayrollRun() {
         {err && <Alert variant="danger">{err}</Alert>}
         {msg && <Alert variant="success">{msg}</Alert>}
 
-        <Card className="mb-3">
+        <Card className="mb-3 payroll-actions">
           <Card.Body>
             <Row className="g-2 align-items-end">
               <Col md={6}>

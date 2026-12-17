@@ -53,7 +53,7 @@ const login = async (req, res) => {
       role: user.role, duty: user.duty, mustChangePassword:!!(user.mustChangePassword || user.activationRequired || user.activationExpires),
       tenantId: user.tenantId,
       employeeId,                                              // ✅ returned to frontend
-      modules: Array.isArray(user.modules) ? user.modules : [],// ✅ keep modules
+      modules: require('../utils/workforce').effectiveModules(user),// ✅ keep modules
     },
   });
 };
@@ -74,7 +74,7 @@ const getMe = async (req, res) => {
       role: u.role, duty: u.duty, mustChangePassword:!!(u.mustChangePassword || u.activationRequired || u.activationExpires),
       tenantId: u.tenantId,
       employeeId,                                            // ✅ make it available on refresh
-      modules: Array.isArray(u.modules) ? u.modules : [],
+      modules: require('../utils/workforce').effectiveModules(u),
     },
   });
 };

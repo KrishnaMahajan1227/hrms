@@ -128,3 +128,25 @@
 }
 
 .leave-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;max-width:100%}
+
+.leave-entry, .leave-balance {display:grid;gap:9px;overflow-wrap:anywhere;line-height:1.5}
+.leave-entry+.leave-entry, .leave-balance+.leave-balance {margin-top:16px;padding-top:16px;border-top:1px solid var(--stroke,#e6e5ef)}
+.leave-entry-heading, .leave-info, .leave-decision {display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.leave-entry-heading {justify-content:space-between}
+.leave-entry-heading small {display:block;margin-top:2px;color:#6b6981}
+.leave-entry-heading strong {font-size:15px;font-weight:650}
+.leave-entry-heading .btn {font-size:12px;min-height:32px;padding:4px 10px}
+.leave-entry p {margin:0;font-size:14px;color:#53516c}
+.leave-info {font-size:13px;color:#646078}
+.leave-info strong {font-weight:600;text-transform:capitalize;color:#4337a5}
+.leave-stage {font-weight:600;font-size:12px;border-radius:7px;padding:4px 9px;color:#80400b;background:#fff1d7}
+.leave-stage[data-status=HR_Approved]{color:#384da4;background:#eaf0ff}
+.leave-stage[data-status=Manager_Approved]{color:#19614b;background:#e1f6ee}
+.leave-stage[data-status=Rejected]{color:#972b38;background:#ffedf0}
+.leave-stage[data-status=Withdrawn]{color:#545268;background:#ebebf0}
+.leave-decision {margin-top:4px;gap:8px;justify-content:flex-end}
+.leave-entry>.btn {justify-self:start}
+.leave-balances {max-height:410px;overflow-y:auto;overscroll-behavior:contain;padding-right:4px}
+.leave-balance .leave-info {column-gap:12px;font-size:12px}
+.leave-balance b {font-weight:650;color:#24233f}
+@media(max-width:600px){.leave-decision .btn {flex:1 0 auto;min-height:40px}}

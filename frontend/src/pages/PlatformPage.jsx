@@ -96,7 +96,10 @@ export default function PlatformPage(){
 
   async function changePassword(event){
     event.preventDefault();setError('');setBusy(true);
-    try{await axios.post(apiBase+'/api/auth/password',Object.fromEntries(new FormData(event.currentTarget)));await logout();}
+    const {currentPassword,password,confirm}=Object.fromEntries(new FormData(event.currentTarget));
+    if(password!==confirm){setError('The new passwords do not match.');setBusy(false);return;}
+    try{await axios.post(apiBase+'/api/auth/password',{currentPassword,password});
+      localStorage.removeItem('token');delete axios.defaults.headers.common.Authorization;sessionStorage.setItem('password-updated','1');window.location.replace('/login');}
     catch(e){setError(e.response?.data?.message || 'Unable to change password.');}finally{setBusy(false);}
   }
 
@@ -129,6 +132,6 @@ export default function PlatformPage(){
       </section></>}
     <details className="platform-panel" open={user.mustChangePassword || undefined}><summary>{user.mustChangePassword?'Set your private Superadmin password to continue':'Change Superadmin password'}</summary>
       <form onSubmit={changePassword}><label>Current password<input type="password" name="currentPassword" autoComplete="current-password" required/></label>
-      <NewPassword/><button disabled={busy}>Change password and sign out</button></form></details>
+      <NewPassword/><label>Confirm new password<input type="password" name="confirm" autoComplete="new-password" required/></label><button disabled={busy}>Change password and sign out</button></form></details>
   </main>;
 }

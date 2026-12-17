@@ -7,7 +7,7 @@ const Audit=require('../models/AuditLog');
 const {authMiddleware,roleMiddleware}=require('../middlewares/auth');
 const limit=require('../middlewares/authLimit');
 const bcrypt=require('bcryptjs');
-const {passwordError}=require('../../shared/password.mjs');
+const {passwordError}=require('../utils/password.mjs');
 const {ownerEmail,platformTenant}=require('../utils/platform');
 const {fail,roleModules}=require('../utils/workforce');
 

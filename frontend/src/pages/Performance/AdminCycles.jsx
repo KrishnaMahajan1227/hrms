@@ -1,3 +1,4 @@
+import {Link} from 'react-router-dom';
 import { apiBase } from '../../api';
 // frontend/src/pages/Performance/AdminCycles.jsx
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
@@ -105,9 +106,9 @@ export default function AdminCycles() {
         periodStart: form.periodStart, // backend accepts periodStart/periodEnd
         periodEnd: form.periodEnd
       }, authHeaders());
-      setMsg('Cycle created');
       setForm({ name: '', periodStart: '', periodEnd: '' });
       await load();
+      setMsg('Cycle created');
     });
     setBusy(false);
   };
@@ -116,18 +117,19 @@ export default function AdminCycles() {
     setBusy(true);
     await shoot(async () => {
       await axios.put(api(`/api/performance/admin/cycles/${id}/open`), {}, authHeaders());
-      setMsg('Cycle opened');
       await load();
+      setMsg('Cycle opened');
     });
     setBusy(false);
   };
 
   const moveCalibration = async (id) => {
+    if(!window.confirm('Start calibration? This locks self and manager submissions for the cycle.'))return;
     setBusy(true);
     await shoot(async () => {
       await axios.put(api(`/api/performance/admin/cycles/${id}/calibrate`), {}, authHeaders());
-      setMsg('Cycle moved to Calibration');
       await load();
+      setMsg('Cycle moved to Calibration');
     });
     setBusy(false);
   };
@@ -137,8 +139,8 @@ export default function AdminCycles() {
     setBusy(true);
     await shoot(async () => {
       await axios.put(api(`/api/performance/admin/cycles/${id}/close`), {}, authHeaders());
-      setMsg('Cycle closed');
       await load();
+      setMsg('Cycle closed');
     });
     setBusy(false);
   };
@@ -172,11 +174,12 @@ export default function AdminCycles() {
 
     setBusy(true);
     await shoot(async () => {
-      await axios.post(api(`/api/performance/admin/cycles/${genCycleId}/generate`), { employeeIds: selected }, authHeaders());
-      setMsg(`Generated ${selected.length} review(s)`);
+      const {data}=await axios.post(api(`/api/performance/admin/cycles/${genCycleId}/generate`), { employeeIds: selected }, authHeaders());
+
       setShowGen(false);
       setSelected([]);
       await load();
+      setMsg(data.created?`Generated ${data.created} review(s).`:"Everyone selected already has a review in this cycle.");
     });
     setBusy(false);
   };
@@ -193,7 +196,7 @@ export default function AdminCycles() {
         {err && <Alert variant="danger" onClose={()=>setErr('')} dismissible>{err}</Alert>}
         {msg && <Alert variant="success" onClose={()=>setMsg('')} dismissible>{msg}</Alert>}
 
-        {/* Create Cycle */}
+        <p><Link to="/performance/team-reviews">View team reviews and finalize ratings →</Link></p>
         <Card className="mb-3">
           <Card.Header>Create Cycle</Card.Header>
           <Card.Body>
@@ -204,7 +207,7 @@ export default function AdminCycles() {
                   <Form.Control
                     value={form.name}
                     onChange={(e)=>setForm(f => ({ ...f, name: e.target.value }))}
-                    placeholder="e.g. H1 2025"
+                    placeholder="e.g. H1 2026"
                     required
                   />
                 </Col>
@@ -241,7 +244,7 @@ export default function AdminCycles() {
                 </Button>
               </div>
               <div className="small text-muted mt-2">
-                Tip: If you don’t pick a template, the server will auto-create and attach a default template.
+                Open the cycle, generate reviews, then use Team reviews to finalize ratings during calibration.
               </div>
             </Form>
           </Card.Body>
@@ -331,9 +334,10 @@ export default function AdminCycles() {
         </Card>
 
         {/* Generate Reviews Modal */}
-        <Modal show={showGen} onHide={() => setShowGen(false)} centered size="lg">
+        <Modal scrollable show={showGen} onHide={() => setShowGen(false)} centered size="lg">
           <Modal.Header closeButton><Modal.Title>Generate Reviews</Modal.Title></Modal.Header>
           <Modal.Body>
+            {err&&<Alert variant="danger">{err}</Alert>}
             <div className="mb-2 text-muted small">
               Select employees to include in this cycle.
             </div>

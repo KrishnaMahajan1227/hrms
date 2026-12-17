@@ -1,5 +1,5 @@
 import {useId,useState} from 'react';
-import {passwordError,passwordHint} from '../../../shared/password.mjs';
+import {passwordError,passwordHint} from '../password.mjs';
 import '../styles/access.css';
 
 export default function NewPassword() {

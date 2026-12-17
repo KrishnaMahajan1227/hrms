@@ -25,6 +25,7 @@ const ReviewSchema = new mongoose.Schema({
   cycleId: { type: mongoose.Schema.Types.ObjectId, ref: 'ReviewCycle', required: true, index: true },
   employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true, index: true },
 
+  goalSnapshot: {type:[{title:String,progress:Number,status:String,startDate:Date,endDate:Date,weight:Number}],default:undefined},
   self: { type: RaterBlockSchema, default: () => ({}) },
   manager: { type: RaterBlockSchema, default: () => ({}) },
   peers: { type: [PeerSchema], default: [] },

@@ -1,4 +1,4 @@
-const {passwordError}=require('../../shared/password.mjs');
+const {passwordError}=require('../utils/password.mjs');
 const User = require('../models/User');
 const Company = require('../models/Company');
 const { randomBytes } = require('node:crypto');

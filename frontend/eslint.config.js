@@ -23,6 +23,7 @@ export default defineConfig([
       },
     },
     rules: {
+      'no-use-before-define': ['error', { functions: false, variables: false }],
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
     },
   },

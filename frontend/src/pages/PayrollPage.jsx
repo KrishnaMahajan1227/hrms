@@ -178,12 +178,12 @@ export default function PayrollPage() {
                   <div className="text-muted">Select a cycle to view summary.</div>
                 ) : (
                   <>
-                    <div className="d-flex justify-content-between align-items-center mb-3">
+                    <div className="payroll-actions d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
                       <div>
                         <strong>{active.cycle.month}/{active.cycle.year}</strong>{' '}
                         <Badge bg={badge(active.cycle.status)}>{active.cycle.status}</Badge>
                       </div>
-                      <div className="d-flex gap-2">
+                      <div className="d-flex flex-wrap gap-2">
                         <Button size="sm" variant="outline-secondary" onClick={()=>exportCSV(active.cycle._id)}>CSV</Button>
                         <Button size="sm" variant="outline-secondary" onClick={()=>exportPDF(active.cycle._id)}>PDF</Button>
                         {canHR && active.cycle.status === 'Open' && (

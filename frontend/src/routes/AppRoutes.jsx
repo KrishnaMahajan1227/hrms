@@ -11,7 +11,12 @@ const PlatformPage = lazy(() => import('../pages/PlatformPage'));
 const RegisterPage = lazy(() => import("../pages/RegisterPage"));
 const ExitClearance = lazy(() => import("../pages/ExitClearance"));
 const Operations = lazy(() => import("../pages/Operations"));
+const PasswordPage=lazy(()=>import('../pages/PasswordPage'));
+const Bulletins=lazy(()=>import('../pages/Bulletins'));
 const Workplace = lazy(() => import('../pages/Workplace'));
+const ApprovalsPage = lazy(() => import("../pages/ApprovalsPage"));
+const NotificationsPage = lazy(() => import("../pages/NotificationsPage"));
+const ProjectsPage = lazy(() => import("../pages/ProjectsPage"));
 const DashboardHome = lazy(() => import("../pages/DashboardHome"));
 
 // pages
@@ -44,9 +49,13 @@ function Entry({ children, allowReturn = false }) {
   const path=state?.returnTo;
   const mayReturn=allowReturn && typeof path==='string' && /^\/[a-z][a-z0-9/-]*(?:[?#].*)?$/i.test(path) &&
     !/^\/(login|signup|register-company|welcome|platform)(?:[/?#]|$)/i.test(path);
-  return <Navigate to={user.role==='Superadmin'?'/platform':user.mustChangePassword?'/password':mayReturn?path:'/dashboard'} replace />;
+  return <Navigate to={user.role==='Superadmin'?'/platform':user.mustChangePassword?'/password':mayReturn?path:user.role==='Employee'?'/attendance':'/dashboard'} replace />;
 }
 
+function Home(){
+  const {user}=useContext(AuthContext);
+  return user.role==='Employee'?<Navigate to="/attendance" replace/>:<DashboardHome/>;
+}
 export default function AppRoutes() {
   return (
     <AuthProvider>
@@ -62,13 +71,18 @@ export default function AppRoutes() {
         <Route path="/apply" element={<ApplyJob />} />         
         {/* everything else under the AppShell so sidebar is default */}
         <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
-          <Route path="/dashboard" element={<DashboardHome />} />
-          {['requests','bulletins','password'].map(section => <Route key={section} path={'/' + section} element={<Workplace key={section} section={section} />} />)}
+          <Route path="/dashboard" element={<Home />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/approvals" element={<ApprovalsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/bulletins" element={<Bulletins/>}/>
+          <Route path="/password" element={<PasswordPage/>}/>
+          <Route path="/requests" element={<Workplace section="requests"/>}/>
           <Route path="/exit-clearance" element={<ExitClearance/>}/>
           <Route path="/service-desk" element={<Operations key="cases" section="cases"/>}/>
           <Route path="/workforce-overview" element={<ProtectedRoute roles={['Admin','HR']} duties={['Executive']}><Operations key="insights" section="insights"/></ProtectedRoute>}/>
           <Route path="/audit-log" element={<ProtectedRoute roles={['Admin']} duties={['Internal auditor']}><Operations key="audit" section="audit"/></ProtectedRoute>}/>
-          <Route path="/directory" element={<ProtectedRoute roles={['Admin','HR']}><Workplace section="directory" /></ProtectedRoute>} />
+          <Route path="/directory" element={<Navigate to="/employees" replace />} />
 
 
           <Route path="/employees" element={<EmployeeMasterPage />} />
@@ -92,7 +106,8 @@ export default function AppRoutes() {
           {/* performance */}
           <Route path="/performance/my-goals" element={<MyGoals />} />
           <Route path="/performance/my-reviews" element={<MyReviews />} />
-          <Route path="/performance/team-reviews" element={<TeamReviews />} />
+          <Route path="/performance/team-goals" element={<ProtectedRoute roles={['Manager','Admin','HR']}><MyGoals key="team" team/></ProtectedRoute>} />
+          <Route path="/performance/team-reviews" element={<ProtectedRoute roles={['Manager','Admin','HR']}><TeamReviews/></ProtectedRoute>} />
           <Route path="/performance/admin-cycle" element={<AdminCycles />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

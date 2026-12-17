@@ -294,7 +294,7 @@ export default function RecruitmentPipeline() {
         </Row>
 
         {/* -------- Candidate Detail Modal -------- */}
-        <Modal show={show} onHide={()=>setShow(false)} size="lg" centered>
+        <Modal scrollable show={show} onHide={()=>setShow(false)} size="lg" centered>
           <Modal.Header closeButton>
             <Modal.Title>Candidate Details</Modal.Title>
           </Modal.Header>
@@ -462,10 +462,6 @@ export default function RecruitmentPipeline() {
                           <Form.Control as="textarea" rows={2} placeholder="Notes" value={offer.notes} onChange={(e)=>setOffer({...offer, notes: e.target.value})} />
                         </Col>
                       </Row>
-                      <div className="mt-2 d-flex gap-2">
-                        <Button onClick={createOffer} disabled={busy}>Save Offer</Button>
-                        <Button variant="success" onClick={markHired} disabled={busy || detail?.hireCompleted}>Mark Hired</Button>
-                      </div>
                     </Card.Body>
                   </Card>
                 )}
@@ -475,6 +471,10 @@ export default function RecruitmentPipeline() {
             )}
           </Modal.Body>
           <Modal.Footer>
+            {detail && (['HR','Admin'].includes(user?.role) || user?.duty==='Recruiter') && <>
+              <Button onClick={createOffer} disabled={busy||detail.hireCompleted}>Save Offer</Button>
+              <Button variant="success" onClick={markHired} disabled={busy || detail.hireCompleted}>Mark Hired</Button>
+            </>}
             <Button variant="secondary" onClick={()=>setShow(false)}>Close</Button>
           </Modal.Footer>
         </Modal>

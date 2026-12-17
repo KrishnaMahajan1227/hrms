@@ -8,6 +8,9 @@ const GoalSchema = new mongoose.Schema({
   ownerType: { type: String, enum: ['Company', 'Team', 'Employee'], required: true },
   ownerId: { type: mongoose.Schema.Types.ObjectId, required: false }, // Employee._id when ownerType='Employee'
 
+  createdBy: {type:mongoose.Schema.Types.ObjectId, ref:'User'},
+  feedback: [{author:{type:mongoose.Schema.Types.ObjectId,ref:'User'},note:String,progress:Number,at:{type:Date,default:Date.now}}],
+
   // Content
   title: { type: String, required: true },
   description: { type: String, default: '' },
@@ -20,7 +23,7 @@ const GoalSchema = new mongoose.Schema({
   endDate: { type: Date, default: null },
 
   parentGoalId: { type: mongoose.Schema.Types.ObjectId, ref: 'Goal', default: null }, // optional OKR parent
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency:true });
 
 GoalSchema.index({ tenantId: 1, ownerType: 1, ownerId: 1, status: 1 });
 

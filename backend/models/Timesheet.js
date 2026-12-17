@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 
 const TimesheetEntrySchema = new mongoose.Schema({
   day: { type: Number, min: 0, max: 6, required: true }, // 0=Mon ... 6=Sun
+  projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Project' },
+  taskId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProjectTask' },
   project: { type: String, default: '' },                 // optional free text / project code
   task: { type: String, default: '' },
   hours: { type: Number, min: 0, max: 24, default: 0 },

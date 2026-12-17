@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const { authMiddleware, roleMiddleware } = require('../middlewares/auth');
 const {
+  reportingManagers,
+  syncReportingRoles,
+  completeOwnProfile,
   validateEmployee,
   createEmployee,
   getEmployees,
@@ -12,7 +15,12 @@ const {
   getEmployeeMe,
 } = require('../controllers/employeeController');
 
+const staffSelf = [authMiddleware,roleMiddleware(['Manager','Admin','HR']),require('../middlewares/moduleMiddleware').moduleMiddleware(['Attendance'])];
+router.get('/me/setup-options', ...staffSelf, require('../utils/employeePlacement').placementOptions);
+router.post('/me/profile', ...staffSelf, completeOwnProfile);
 router.get('/placement-options',authMiddleware,roleMiddleware(['Admin','HR']),require('../utils/employeePlacement').placementOptions);
+router.post('/sync-reporting-roles',authMiddleware,roleMiddleware(['Admin']),syncReportingRoles);
+router.get('/reporting-managers', authMiddleware, roleMiddleware(['Admin','HR']), reportingManagers);
 // Specific routes first
 router.get('/analytics', authMiddleware, roleMiddleware(['Admin', 'HR']), getEmployeeAnalytics);
 router.get('/me', authMiddleware, roleMiddleware(['Admin', 'HR', 'Employee', 'Manager']), getEmployeeMe);

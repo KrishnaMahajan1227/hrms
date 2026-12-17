@@ -1,253 +1,272 @@
-import { apiBase } from '../../api';
-// frontend/src/pages/Performance/MyReviews.jsx
-import { useEffect, useState } from 'react';
-import { Container, Card, Table, Button, Badge, Spinner, Alert, Modal, Form } from 'react-bootstrap';
+import { useContext, useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { Modal } from 'react-bootstrap';
 import axios from 'axios';
-import ProtectedRoute from '../../components/ProtectedRoute';
-
-const api = (p) => `${apiBase}${p}`;
-const authHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
-
-// Fallback question set if template questions are not present on the review payload
-const DEFAULT_QUESTIONS = [
-  { key: 'delivery', label: 'Delivery & Reliability' },
-  { key: 'quality', label: 'Quality of Work' },
-  { key: 'ownership', label: 'Ownership & Initiative' },
-  { key: 'teamwork', label: 'Teamwork & Collaboration' },
-  { key: 'communication', label: 'Communication' },
-];
-
-export default function MyReviews() {
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  const [err, setErr] = useState('');
-  const [msg, setMsg] = useState('');
-
-  const [show, setShow] = useState(false);
-  const [active, setActive] = useState(null);
-
-  // form state for the self review modal
-  const [form, setForm] = useState({ ratings: [], comments: '' });
-  const [saving, setSaving] = useState(false);
-
-  const load = async () => {
-    setLoading(true);
-    setErr('');
-    setMsg('');
-    try {
-      const res = await axios.get(api('/api/performance/me/reviews'), authHeaders());
-      setRows(Array.isArray(res.data) ? res.data : []);
-    } catch (e) {
-      setErr(e?.response?.data?.message || 'Failed to load reviews');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { load(); }, []);
-
-  // Derive questions from review.cycleId.templateId.sections if available, otherwise fallback
-  const deriveQuestions = (review) => {
-    const sections = review?.cycleId?.templateId?.sections;
-    if (Array.isArray(sections) && sections.length) {
-      const map = new Map();
-      sections.forEach(sec => {
-        (sec?.questions || []).forEach(q => {
-          const key = String(q?.key || '').trim();
-          const label = String(q?.label || key).trim();
-          if (key && !map.has(key)) map.set(key, { key, label });
-        });
-      });
-      const arr = Array.from(map.values());
-      if (arr.length) return arr;
-    }
-    return DEFAULT_QUESTIONS;
-  };
-
-  const open = (review) => {
-    setActive(review);
-    setErr('');
-    setMsg('');
-    const questions = deriveQuestions(review);
-
-    // If there is an existing self submission, prefill; otherwise seed with score=3
-    const prior = Array.isArray(review?.self?.ratings) ? review.self.ratings : [];
-    const priorMap = new Map(prior.map(r => [String(r.key), Number(r.score)]));
-
-    const seeded = questions.map(q => ({
-      key: q.key,
-      score: Number.isFinite(priorMap.get(q.key)) ? priorMap.get(q.key) : 3,
-    }));
-
-    setForm({
-      ratings: seeded,
-      comments: typeof review?.self?.comments === 'string' ? review.self.comments : '',
-    });
-    setShow(true);
-  };
-
-  const changeScore = (idx, val) => {
-    const v = Number(val);
-    const next = [...form.ratings];
-    next[idx] = { ...next[idx], score: v };
-    setForm({ ...form, ratings: next });
-  };
-
-  const submit = async () => {
-    if (!active?._id) return;
-    setSaving(true);
-    setErr('');
-    setMsg('');
-    try {
-      // Build compact payload for backend
-      const ratings = (form.ratings || [])
-        .map(r => ({ key: String(r.key), score: Number(r.score) }))
-        .filter(r => r.key && Number.isFinite(r.score) && r.score >= 1 && r.score <= 5);
-
-      await axios.put(
-        api(`/api/performance/me/reviews/${active._id}/self`),
-        { ratings, comments: form.comments || '' },
-        authHeaders()
-      );
-
-      setMsg('Self review submitted.');
-      setShow(false);
-      await load();
-    } catch (e) {
-      // surface validation messages from server when present
-      const serverMsg =
-        e?.response?.data?.message ||
-        (Array.isArray(e?.response?.data?.errors) && e.response.data.errors[0]?.msg) ||
-        'Submit failed';
-      setErr(serverMsg);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const statusBadge = (s) => {
-    const map = {
-      Pending: 'secondary',
-      Self_Submitted: 'info',
-      Manager_Submitted: 'warning',
-      Calibrated: 'primary',
-      Closed: 'success',
-    };
-    return map[s] || 'secondary';
-  };
-
+import { AuthContext } from '../../context/authContext';
+import { apiBase } from '../../api';
+const root = apiBase + '/api/performance/';
+const day = (d) =>
+  new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+const message = (e) =>
+  e.response?.data?.message ||
+  e.response?.data?.errors?.[0]?.msg ||
+  'Review unavailable. Please try again.';
+function questions(r) {
+  const fields = r.cycleId?.templateId?.sections?.flatMap((s) => s.questions || []) || [];
+  return fields.length ? fields : [{ key: 'overall', label: 'Overall performance' }];
+}
+function Assessment({ label, data, qs }) {
+  if (!data?.submittedAt) return null;
   return (
-    <ProtectedRoute roles={['Employee', 'Manager', 'HR', 'Admin']} modules={['PerformanceEmployee']}>
-      <Container className="mt-4">
-        <h3>My Reviews</h3>
-        {err && <Alert variant="danger">{err}</Alert>}
-        {msg && <Alert variant="success">{msg}</Alert>}
-
-        <Card>
-          <Card.Body>
-            {loading ? (
-              <div className="text-center py-4">
-                <Spinner animation="border" />
-              </div>
-            ) : (
-              <Table bordered responsive hover>
-                <thead>
-                  <tr>
-                    <th>Cycle</th>
-                    <th>Period</th>
-                    <th>Status</th>
-                    <th style={{ width: 180 }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.length ? (
-                    rows.map((r) => (
-                      <tr key={r._id}>
-                        <td>{r.cycleId?.name || '—'}</td>
-                        <td>
-                          {r.cycleId
-                            ? `${new Date(r.cycleId.periodStart).toLocaleDateString()} — ${new Date(r.cycleId.periodEnd).toLocaleDateString()}`
-                            : '—'}
-                        </td>
-                        <td>
-                          <Badge bg={statusBadge(r.status)}>{r.status}</Badge>
-                        </td>
-                        <td>
-                          {r.status === 'Pending' ? (
-                            <Button size="sm" onClick={() => open(r)}>
-                              Fill Self Review
-                            </Button>
-                          ) : r.status === 'Self_Submitted' ? (
-                            <Button size="sm" variant="outline-secondary" onClick={() => open(r)}>
-                              Edit & Resubmit
-                            </Button>
-                          ) : (
-                            <span className="text-muted small">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan="4" className="text-muted">
-                        No reviews yet
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </Table>
+    <div className="assessment">
+      <h3>{label}</h3>
+      {(data.ratings || []).map((r) => (
+        <div key={r.key} className="flow-row">
+          <span>{qs.find((q) => q.key === r.key)?.label || r.key}</span>
+          <b>{r.score}/5</b>
+        </div>
+      ))}
+      <p>{data.comments}</p>
+    </div>
+  );
+}
+function mode(r, user, team) {
+  const status = r.cycleId?.status;
+  if (!team) return status === 'Open' && ['Pending', 'Self_Submitted'].includes(r.status) ? 'self' : '';
+  if (!r.employeeId || r.employeeId._id === user.employeeId) return '';
+  if (status === 'Open' && ['Self_Submitted', 'Manager_Submitted'].includes(r.status)) return 'manager';
+  if (
+    status === 'Calibration' &&
+    ['HR', 'Admin'].includes(user.role) &&
+    ['Manager_Submitted', 'Calibrated'].includes(r.status)
+  )
+    return 'final';
+  return '';
+}
+const label = {
+  self: 'Self review',
+  manager: 'Manager review',
+  final: 'Finalize rating',
+  '': 'View review',
+};
+export default function MyReviews({ team = false }) {
+  const { user } = useContext(AuthContext);
+  const [rows, setRows] = useState([]),
+    [loading, load] = useState(true),
+    [attempt, refresh] = useState(0),
+    [error, fail] = useState(''),
+    [success, notify] = useState(''),
+    [active, open] = useState(null),
+    [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const c = new AbortController();
+    load(true);
+    fail('');
+    axios
+      .get(root + (team ? 'manager' : 'me') + '/reviews', { signal: c.signal })
+      .then((r) => {
+        if (!c.signal.aborted) setRows(r.data);
+      })
+      .catch((e) => !c.signal.aborted && fail(message(e)))
+      .finally(() => !c.signal.aborted && load(false));
+    return () => c.abort();
+  }, [team, attempt]);
+  const action = active ? mode(active, user, team) : '',
+    qs = active ? questions(active) : [];
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy || !action) return;
+    const f = new FormData(e.currentTarget);
+    const final = action === 'final';
+    const body = final
+      ? { finalRating: Number(f.get('finalRating')), notes: f.get('notes') }
+      : {
+          ratings: qs.map((q, i) => ({ key: q.key, score: Number(f.get('q' + i)) })),
+          comments: f.get('comments'),
+        };
+    const url =
+      root +
+      (final ? 'admin' : team ? 'manager' : 'me') +
+      '/reviews/' +
+      active._id +
+      '/' +
+      (final ? 'finalize' : action);
+    setBusy(true);
+    fail('');
+    try {
+      await axios.put(url, body);
+      notify(final ? 'Rating finalized.' : 'Review submitted.');
+      open(null);
+      refresh((n) => n + 1);
+    } catch (err) {
+      fail(message(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="flow-page">
+      <header className="flow-head">
+        <div>
+          <h1>{team ? 'Team reviews' : 'My reviews'}</h1>
+          <p>Review goals and feedback for each performance period.</p>
+        </div>
+        <div className="flow-row">
+          <Link to={team ? '/performance/team-goals' : '/performance/my-goals'}>
+            {team ? 'Team goals' : 'My goals'}
+          </Link>
+          {team && ['Admin', 'HR'].includes(user.role) && (
+            <Link to="/performance/admin-cycle">Review cycles</Link>
+          )}
+        </div>
+      </header>
+      {error && !active && (
+        <p role="alert" className="alert alert-danger">
+          {error}{' '}
+          <button className="btn btn-light" onClick={() => refresh((n) => n + 1)}>
+            Retry
+          </button>
+        </p>
+      )}
+      {success && (
+        <p role="status" className="alert alert-success">
+          {success}
+        </p>
+      )}
+      {loading ? (
+        <p>Loading reviews…</p>
+      ) : (
+        !error &&
+        !rows.length && (
+          <div className="flow-box">
+            No reviews yet. HR or an administrator can open a cycle and generate reviews.
+          </div>
+        )
+      )}
+      {rows.map((r) => (
+        <article key={r._id} className="flow-box flow-row">
+          <div>
+            <small>
+              {r.cycleId?.status} · {r.status.replaceAll('_', ' ')} · {r.goals.length} goals
+            </small>
+            <h2>
+              {team && (r.employeeId?.name || 'Employee') + ' · '}
+              {r.cycleId?.name}
+            </h2>
+            {r.cycleId && (
+              <small>
+                {day(r.cycleId.periodStart)} – {day(r.cycleId.periodEnd)}{' '}
+                {r.finalRating ? ' · Final rating ' + r.finalRating + '/5' : ''}
+              </small>
             )}
-          </Card.Body>
-        </Card>
-
-        {/* Self Review Modal */}
-        <Modal show={show} onHide={() => setShow(false)} centered>
+          </div>
+          <button
+            className="btn btn-outline-primary"
+            onClick={() => {
+              fail('');
+              notify('');
+              open(r);
+            }}
+          >
+            {label[mode(r, user, team)]}
+          </button>
+        </article>
+      ))}
+      {active && (
+        <Modal show centered scrollable size="lg" onHide={() => !busy && open(null)}>
           <Modal.Header closeButton>
-            <Modal.Title>Self Review</Modal.Title>
+            <Modal.Title>
+              {label[action]} · {team ? active.employeeId?.name : active.cycleId?.name}
+            </Modal.Title>
           </Modal.Header>
-          <Modal.Body>
-            {!active ? (
-              <div className="text-center py-4">
-                <Spinner animation="border" />
+          <Modal.Body className="review-body">
+            <h3>{active.goalSnapshot ? 'Goals at self review' : 'Goals for this period'}</h3>
+            {active.goals.map((g) => (
+              <p className="flow-row" key={g._id}>
+                {g.title}
+                <strong>
+                  {g.progress}% · {g.status}
+                </strong>
+              </p>
+            ))}
+            {!active.goals.length && <p>No personal goals for this period.</p>}
+            {action !== 'self' && <Assessment label="Self assessment" data={active.self} qs={qs} />}
+            {action !== 'manager' && (
+              <Assessment label="Manager assessment" data={active.manager} qs={qs} />
+            )}
+            {active.finalRating && (
+              <div className="assessment">
+                <h3>Final rating · {active.finalRating}/5</h3>
+                <p>{active.calibrationNotes}</p>
               </div>
-            ) : (
-              <>
-                {(form.ratings || []).map((r, idx) => (
-                  <div key={r.key} className="mb-3">
-                    <div className="fw-semibold text-capitalize">
-                      {r.key.replace(/_/g, ' ')}
-                    </div>
-                    <Form.Range
-                      min={1}
-                      max={5}
-                      step={1}
-                      value={r.score}
-                      onChange={(e) => changeScore(idx, e.target.value)}
-                    />
-                    <div className="small text-muted">Score: {r.score}</div>
-                  </div>
-                ))}
-                <Form.Label>Overall comments</Form.Label>
-                <Form.Control
-                  as="textarea"
-                  rows={3}
-                  value={form.comments}
-                  onChange={(e) => setForm({ ...form, comments: e.target.value })}
-                />
-              </>
+            )}
+            {action && (
+              <form id="review-form" className="suite-form" onSubmit={submit}>
+                {action === 'final' ? (
+                  <>
+                    <label className="full">
+                      Final rating (1–5)
+                      <input
+                        name="finalRating"
+                        type="number"
+                        min={1}
+                        max={5}
+                        step=".01"
+                        required
+                        defaultValue={active.finalRating}
+                      />
+                    </label>
+                    <label className="full">
+                      Feedback for the employee
+                      <textarea name="notes" defaultValue={active.calibrationNotes} rows={3} />
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <h3 className="full mt-3">Rate each area from 1 to 5</h3>
+                    {qs.map((q, i) => (
+                      <label key={q.key}>
+                        {q.label}
+                        <select
+                          name={'q' + i}
+                          required
+                          defaultValue={
+                            active[action]?.ratings?.find((r) => r.key === q.key)?.score || ''
+                          }
+                        >
+                          <option value="">Select a rating</option>
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <option key={n}>{n}</option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                    <label className="full">
+                      Overall comments
+                      <textarea rows={3} name="comments" defaultValue={active[action]?.comments} />
+                    </label>
+                  </>
+                )}
+              </form>
             )}
           </Modal.Body>
           <Modal.Footer>
-            <Button variant="secondary" onClick={() => setShow(false)} disabled={saving}>
-              Cancel
-            </Button>
-            <Button onClick={submit} disabled={saving}>
-              {saving ? 'Submitting…' : 'Submit'}
-            </Button>
+            {error && (
+              <span role="alert" className="text-danger me-auto">
+                {error}
+              </span>
+            )}
+            <button className="btn btn-light" onClick={() => open(null)} disabled={busy}>
+              Close
+            </button>
+            {action && (
+              <button className="btn btn-primary" type="submit" form="review-form" disabled={busy}>
+                {action === 'final' ? 'Save final rating' : 'Submit review'}
+              </button>
+            )}
           </Modal.Footer>
         </Modal>
-      </Container>
-    </ProtectedRoute>
+      )}
+    </section>
   );
 }

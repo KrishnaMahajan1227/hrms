@@ -47,7 +47,7 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
   const admin = await login('admin@example.test',password);
   const create = async (name, role, managerUserId) => {
     const email = name + '@example.test';
-    const {employee, temporaryPassword} = await call(admin,'POST','/employees',{ name,email,designation:'Engineer',department:'Engineering',location:'Pune'},201);
+    const {employee, temporaryPassword} = await call(admin,'POST','/employees',{ name,email,designation:role==='Manager'?'Engineering Manager':'Engineer',department:'Engineering',location:'Pune'},201);
     await call(admin,'PUT','/workplace/directory/' + employee._id,{role,managerUserId,disabled:false},204);
     const personal=randomUUID();
     await changeInitial(email,temporaryPassword,personal);
@@ -113,6 +113,82 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     assert.equal((await call(manager.token,'GET','/workplace/bulletins')).length,0);
     await call(hr.token,'DELETE','/workplace/bulletins/'+post._id,undefined,204);
     assert.equal((await call(employee.token,'GET','/workplace/overview')).updates.length,0);
+  });
+  await t.test('Matched API release and incomplete legacy organization data',async()=>{
+    assert.equal((await call(null,'GET','')).release,'hr-suite-2026.12.17');
+    const Response=await call(admin,'GET','/employees');
+    assert(Response.some(x=>x._id===employee.id));
+    const Location=require('../models/Location');
+    const missing=await Location.collection.insertOne({tenantId,name:null});
+    try{
+      assert((await call(admin,'GET','/employees/me/setup-options')).departments.length);
+    }finally{await Location.deleteOne({_id:missing.insertedId})}
+  });
+  await t.test('Individual and group notices reach only selected inboxes and respect read state',async()=>{
+    const path='/workplace/bulletins', inbox='/workplace/notifications';
+    const post=(token,body,code=201)=>call(token,'POST',path,{kind:'Notice',title:'Update',body:'Team message',...body},code);
+    const target={audience:'People',targets:[employee.id]};
+    await post(employee.token,target,403);
+    await call(employee.token,'GET',path+'/audiences',undefined,403);
+    await post(manager.token,{...target,targets:[]},400);
+    await post(manager.token,{...target,targets:[String(new mongoose.Types.ObjectId())]},400);
+    await post(manager.token,{...target,expiresAt:'yesterday'},400);
+    await post(manager.token,{...target,publishAt:future},201);
+    const options=await call(manager.token,'GET',path+'/audiences');
+    assert(options.Team.some(t=>t.id===manager.userId));
+    assert(options.Department.some(t=>t.id==='Engineering'));
+    assert.equal((await call(employee.token,'GET',path)).length,0);
+    const personal=await post(manager.token,target);
+    const findIn=async(actor,id)=>(await call(actor.token,'GET',inbox)).find(n=>n.bulletinId===id);
+    assert(await findIn(employee,personal._id));
+    assert(!await findIn(other,personal._id));
+    assert(!await findIn(hr,personal._id));
+    const [note]=(await call(employee.token,'GET',path));
+    assert.equal(note.recipients,undefined);
+    assert.equal(note.readBy,undefined);
+    assert.equal((await call(employee.token,'GET','/workplace/overview')).updates[0]._id,personal._id);
+    await call(other.token,'PUT',path+'/'+personal._id+'/read',{},404);
+    await call(employee.token,'PUT',path+'/'+personal._id+'/read',{},204);
+    assert(!await findIn(employee,personal._id));
+    assert.equal((await call(employee.token,'GET',path)).length,1);
+    await call(manager.token,'DELETE',path+'/'+personal._id,undefined,204);
+    const group=await post(hr.token,{audience:'Team',targets:[manager.userId]});
+    assert(await findIn(employee,group._id));
+    assert(!await findIn(other,group._id));
+    await call(manager.token,'DELETE',path+'/'+group._id,undefined,404);
+    await call(admin,'DELETE',path+'/'+group._id,undefined,204);
+    for(const body of [{audience:'Department',targets:['Engineering']},{audience:'People',targets:[employee.id,other.id]},{audience:'Everyone'}]){
+      const n=await post(manager.token,body);
+      assert(await findIn(employee,n._id));assert(await findIn(other,n._id));
+      await call(manager.token,'DELETE',path+'/'+n._id,undefined,204);
+      assert(!await findIn(employee,n._id));
+    }
+  });
+  await t.test('Self goals, manager assignment, progress, feedback and reporting scope',async()=>{
+    const me='/performance/me/goals', team='/performance/manager/goals';
+    const body={title:'Improve handover',progress:25,weight:20};
+    const personal=await call(employee.token,'POST',me,body,201);
+    assert.equal(personal.ownerId,employee.id);
+    await call(employee.token,'POST',me,{...body,ownerId:other.id},403);
+    await call(employee.token,'POST',team,body,403);
+    await call(employee.token,'PUT',me+'/'+personal._id,{progress:105},400);
+    await call(employee.token,'PUT',me+'/'+personal._id,{startDate:'2026-12-15',endDate:'2026-10-10'},400);
+    await call(manager.token,'POST',team,{...body,ownerId:other.id},400);
+    await call(manager.token,'POST',team,{...body,ownerId:employee.id,title:'Finish release'},201);
+    const assigned=await call(admin,'POST',team,{...body,ownerId:employee.id,title:'Ship product'},201);
+    await call(employee.token,'PUT',me+'/'+assigned._id,{title:'Replace target'},403);
+    await call(employee.token,'PUT',me+'/'+assigned._id,{progress:63});
+    const id=assigned._id;
+    await call(manager.token,'POST',team+'/'+id+'/feedback',{note:'Keep going.'});
+    const target=(await call(employee.token,'GET',me)).find(g=>g._id===id);
+    assert.equal(target.feedback[0].progress,63);
+    assert.equal(target.feedback[0].author.name,'Supervisor');
+    await call(other.token,'PUT',me+'/'+id,{progress:30},404);
+    const privateGoal=await call(other.token,'POST',me,body,201);
+    await call(manager.token,'PUT',team+'/'+privateGoal._id,{progress:30},404);
+    assert.equal((await call(manager.token,'GET',team+'?ownerId='+other.id)).length,0);
+    await call(admin,'PUT',team+'/'+id,{status:'Closed'});
+    await call(employee.token,'PUT',me+'/'+id,{progress:3},409);
   });
   await t.test('overlapping submissions, half days, rejection reasons and closed periods', async () => {
     const next = new Date(future); next.setDate(next.getDate()+7);
@@ -193,7 +269,16 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     assert.equal((await call(manager.token,'GET','/performance/manager/reviews')).length,1);
     const rating={ratings:[{key:'quality',score:4}],comments:'Delivered the release'};
     await call(manager.token,'PUT','/performance/manager/reviews/'+review._id+'/submit',rating,409);
+    for(const ratings of [[], [{key:'quality',score:6}], [...rating.ratings,...rating.ratings]]) {
+      await call(employee.token,'PUT','/performance/me/reviews/'+review._id+'/self',{ratings},400);
+    }
     await call(employee.token,'PUT','/performance/me/reviews/'+review._id+'/self',rating);
+    const first=review.goals.find(g=>g.title==='Improve handover');
+    assert(first);
+    await call(employee.token,'PUT','/performance/me/goals/'+first._id,{progress:82});
+    const snapshot=(await call(manager.token,'GET','/performance/manager/reviews'))[0];
+    assert.equal(snapshot.goals.find(g=>g._id===first._id).progress,25);
+    assert(snapshot.cycleId.templateId.sections.length);
     await call(manager.token,'PUT','/performance/manager/reviews/'+review._id+'/submit',rating);
     await call(hr.token,'PUT',path+'/calibrate',{});
     await call(hr.token,'PUT','/performance/admin/reviews/'+review._id+'/finalize',{finalRating:4,notes:'Reviewed'});
@@ -373,6 +458,8 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     assert.equal((await call(second,'GET','/employees')).length,0);
     await call(second,'GET','/employees/'+employee.id,undefined,404);
     await call(second,'GET','/platform/companies',undefined,403);
+    await call(second,'POST','/performance/manager/goals',{title:'Cross tenant',ownerId:employee.id},400);
+    await call(second,'POST','/workplace/bulletins',{title:'Secret',body:'Company',audience:'People',targets:[employee.id]},400);
     const newPerson=await call(second,'POST','/employees',{email:'staff@second.example',name:'Staff',department:'Software',location:'Pune',designation:'Engineer'},201);
     await call(admin,'GET','/employees/'+newPerson.employee._id,undefined,404);
     const staffPass=randomUUID();
@@ -432,6 +519,11 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     const route='/employees/placement-options',org='/org-structure';
     await call(employee.token,'GET',route,undefined,403);
     const defaults=await call(admin,'GET',route);
+    assert.equal(defaults.designationRoles['Engineering Manager'],'Manager');
+    assert.equal(defaults.designationRoles['Software Engineer'],'Employee');
+    assert(defaults.accessProfiles.some(p=>p.name==='Recruiter'&&p.role==='Employee'));
+    assert.deepEqual((await call(hr.token,'GET',route)).designationRoles,defaults.designationRoles);
+    assert.deepEqual((await call(manager.token,'GET','/employees/me/setup-options')).departments,defaults.departments);
     assert(defaults.departments.find(d=>d.name==='Engineering').designations.includes('Software Engineer'));
     const dept=await call(admin,'POST',org+'/departments',{name:'Field Services'},201);
     const title=await call(admin,'POST',org+'/designations',{name:'Field Specialist',departmentId:dept._id},201);
@@ -449,6 +541,55 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     assert(!options.departments.find(d=>d.name==='Engineering').designations.includes(title.name));
     assert(!(await call(otherAdmin,'GET',route)).departments.some(d=>d.designations.includes(title.name)));
     await call(admin,'DELETE',org+'/departments/'+dept._id,undefined,409);
+  });
+  await t.test('company leaders can link their own profile once and punch using their existing login',async()=>{
+    const pass=randomUUID(),tenantId='Leadership workforce';
+    const account=await User.create({name:'Director',email:'director@work.example',tenantId,role:'Admin',modules:roleModules.Admin,password:pass});
+    const token=await login(account.email,pass);
+    const setup='/employees/me/profile';
+    await call(employee.token,'POST',setup,{},403);
+    const setupOptions=await call(token,'GET','/employees/me/setup-options');
+    assert(setupOptions.departments.some(d=>d.name==='Leadership'&&d.designations.includes('Managing Director')));
+    const body={department:'Leadership',designation:'Managing Director',location:'Pune',role:'Superadmin',email:'other@example.test'};
+    await call(token,'POST',setup,{...body,designation:'Unlisted title'},400);
+    const [first,retry]=await Promise.all([call(token,'POST',setup,body),call(token,'POST',setup,body)]);
+    assert.equal(first.employeeId,retry.employeeId);
+    const {user}=await call(token,'GET','/auth/me');
+    assert.equal(user.employeeId,first.employeeId);
+    assert.equal(user.role,'Admin');assert.equal(user.email,account.email);
+    const today=await call(token,'POST','/attendance/punch-in',{employeeId:other.id});
+    assert.equal(today.employeeId,first.employeeId);
+    assert.equal((await call(token,'GET','/attendance/me/today'))._id,today._id);
+    const started=await call(token,'POST','/attendance/break-start',{});assert(started.breaks.some(b=>!b.end));
+    await call(token,'POST','/attendance/break-start',{},409);
+    const ended=await call(token,'POST','/attendance/break-end',{});assert(ended.breaks.every(b=>b.end));
+    assert((await call(token,'POST','/attendance/punch-out',{})).clockOut);
+  });
+  await t.test('project assignment, shared work log, task visibility and bulk approval',async()=>{
+    const projectManager=await create('ProjectOwner','Manager');
+    const worker=await create('ProjectWorker','Employee',projectManager.userId);
+    const now=new Date(),after=new Date(now);after.setDate(after.getDate()+10);
+    const start=now.toLocaleDateString('en-CA'),due=after.toLocaleDateString('en-CA');
+    const project=await call(projectManager.token,'POST','/projects',{name:'HR integration',description:'Acceptance test',memberIds:[worker.id],startDate:start,dueDate:due,priority:'High'},201);
+    const notice=await call(projectManager.token,'POST','/workplace/bulletins',{title:'Kickoff',body:'Today',audience:'Project',targets:[project._id]},201);
+    assert((await call(worker.token,'GET','/workplace/notifications')).some(n=>n.bulletinId===notice._id));
+    assert(!(await call(other.token,'GET','/workplace/notifications')).some(n=>n.bulletinId===notice._id));
+    const task=await call(projectManager.token,'POST','/projects/'+project._id+'/tasks',{title:'Build workflow',assigneeId:worker.id,startDate:start,dueDate:due,estimatedHours:8},201);
+    assert((await call(worker.token,'GET','/projects/my-tasks')).some(t=>t._id===task._id));
+    assert(!(await call(other.token,'GET','/projects')).tasks.some(t=>t._id===task._id));
+    await call(other.token,'PUT','/projects/tasks/'+task._id+'/worklog',{date:start,hours:2},403);
+    const path='/projects/tasks/'+task._id+'/worklog';
+    const original=await call(worker.token,'PUT',path,{date:start,hours:2,notes:'Initial'});
+    const updated=await call(worker.token,'PUT',path,{date:start,hours:3,notes:'Revised'});
+    assert.equal(original._id,updated._id);assert.equal(updated.totalHours,3);
+    assert.equal(updated.entries.filter(e=>e.taskId===task._id).length,1);
+    await call(worker.token,'PATCH','/projects/tasks/'+task._id+'/status',{status:'In Progress',progress:50});
+    const view=await call(projectManager.token,'GET','/projects');assert.equal(view.tasks.find(t=>t._id===task._id).actualHours,3);
+    await call(worker.token,'POST','/timesheets/upsert',{weekStart:updated.weekStart,entries:updated.entries,status:'Pending',revision:updated.updatedAt});
+    await call(worker.token,'PUT',path,{date:start,hours:4},409);
+    await call(projectManager.token,'POST','/timesheets/bulk-approve',{ids:[updated._id]});
+    const sheet=(await call(worker.token,'GET','/timesheets?weekStart='+encodeURIComponent(updated.weekStart)))[0];
+    assert.equal(sheet.status,'Approved');assert.equal(sheet.totalHours,3);
   });
   await t.test('password change, role access, account suspension and logout',async () => {
     await call(employee.token,'GET','/workplace/directory',undefined,403);

@@ -7,6 +7,9 @@ const hiring = { roles: managers, duties: ['Recruiter'] };
 const groups = [
   ['Daily work', [
     ['/attendance', 'Attendance', 'Attendance'],
+    ['/projects', 'Projects & tasks', null],
+    ['/approvals', 'Approval centre', null, { roles: managers }],
+    ['/notifications', 'Notifications', null],
     ['/timesheets', 'Timesheets', 'Timesheets'],
     ['/leaves', 'Leave', 'LeaveManagement'],
     ['/requests', 'Attendance requests'],
@@ -15,7 +18,6 @@ const groups = [
   ]],
   ['People & access', [
     ['/employees', 'Employees', 'EmployeeMaster', { roles: people }],
-    ['/directory', 'Team access', null, { roles: people }],
     ['/org-structure', 'Organization structure', 'OrgStructure', { roles: people }],
     ['/onboarding', 'Onboarding', 'Onboarding'],
     ['/shifts', 'Shifts', 'Attendance', { roles: managers }],
@@ -35,6 +37,7 @@ const groups = [
   ['Performance', [
     ['/performance/my-goals', 'My goals', 'PerformanceEmployee'],
     ['/performance/my-reviews', 'My reviews', 'PerformanceEmployee'],
+    ['/performance/team-goals', 'Team goals', 'PerformanceManager', { roles: managers }],
     ['/performance/team-reviews', 'Team reviews', 'PerformanceManager', { roles: managers }],
     ['/performance/admin-cycle', 'Review cycles', 'PerformanceAdmin', { roles: people }],
   ]],
@@ -46,12 +49,12 @@ const groups = [
   ['Account', [['/password', 'Change password']]],
 ];
 
-const teamWork = ['/requests', '/timesheets', '/leaves', '/attendance', '/performance/team-reviews'];
+const teamWork = ['/projects','/approvals','/requests', '/timesheets', '/leaves', '/attendance', '/performance/team-reviews'];
 const priorities = {
-  Employee: ['My work', ['/attendance', '/timesheets', '/leaves', '/requests', '/holidays', '/bulletins']],
+  Employee: ['My work', ['/attendance', '/projects', '/timesheets', '/leaves', '/requests', '/holidays', '/bulletins']],
   Manager: ['Team management', teamWork],
-  HR: ['HR operations', ['/employees', '/requests', '/leaves', '/onboarding', '/recruitment', '/attendance']],
-  Admin: ['Administration', ['/directory', '/employees', '/workforce-overview', '/org-structure', '/audit-log']],
+  HR: ['HR operations', ['/employees','/approvals', '/requests', '/leaves', '/onboarding', '/recruitment', '/attendance']],
+  Admin: ['Administration', ['/employees', '/projects','/approvals', '/workforce-overview', '/org-structure', '/audit-log']],
   Recruiter: ['Hiring', ['/recruitment', '/jobs', '/onboarding']],
   'Payroll specialist': ['Payroll operations', ['/payroll', '/payroll/close', '/payroll/run', '/salary-structure']],
   'IT operations': ['IT operations', ['/service-desk', '/onboarding', '/exit-clearance']],
@@ -74,11 +77,28 @@ export function workspaceMenu(user) {
       if (rule.roles && !rule.roles.includes(user.role) && !rule.duties?.includes(user.duty)) continue;
       if (rule.profile && !user.employeeId) continue;
       const queue = path === '/service-desk' && queueDuties.includes(user.duty);
-      const link = { path, to: queue ? path + '?view=queue' : path, label: queue ? 'Assigned requests' : label };
+      const teamAttendance = path==='/attendance' && managers.includes(user.role);
+      const link = { path, to: queue ? path + '?view=queue' : teamAttendance ? path + '?view=team' : path,
+        label: queue ? 'Assigned requests' : teamAttendance ? 'Team attendance' :
+          managers.includes(user.role) && path==='/leaves'?'Team leave':
+          managers.includes(user.role) && path==='/timesheets'?'Team timesheets':label };
       links.set(path, link);
       if (!order.includes(path)) remaining.push(link);
     }
     return { title: name, links: remaining };
   });
-  return [{ title, links: order.map(path => links.get(path)).filter(Boolean) }, ...sections].filter(s => s.links.length);
+  const personal = managers.includes(user.role) ? [
+    ['/attendance','My attendance'],['/leaves','My leave'],['/timesheets','My timesheet'],
+  ].filter(([path])=>links.has(path))
+   .map(([path,label])=>({path,label,to:path+'?view=mine'})) : [];
+  const sectionsInOrder = [{title, links:order.map(path=>links.get(path)).filter(Boolean)},
+    {title:'Personal workspace',links:personal}, ...sections];
+  return sectionsInOrder.filter(section=>section.links.length);
+}
+
+export function selectedDestination(link, location, role) {
+  if (link.path!==location.pathname) return false;
+  if (!managers.includes(role) || !['/attendance','/leaves','/timesheets'].includes(link.path)) return true;
+  const selected = new URLSearchParams(location.search).get('view') || (link.path==='/attendance'?'mine':'team');
+  return (link.to.includes('view=mine')?'mine':'team')===selected;
 }

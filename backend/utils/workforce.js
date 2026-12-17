@@ -9,6 +9,15 @@ const roleModules = {
 };
 
 const assignments = require('../config/accessProfiles');
+// Core self-service is available to every company user, including legacy accounts.
+function effectiveModules(user) {
+  const existing=Array.isArray(user.modules)?user.modules:[];
+  if(user.role==='Superadmin') return existing;
+  // Include the same baseline used at provisioning for older accounts too.
+  const baseline=roleModules[user.role] || [];
+  const duty=assignments[user.duty];
+  return [...new Set([...existing,...baseline,...(duty?.role===user.role && duty.modules || [])])];
+}
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -29,4 +38,4 @@ function dayStart(value = new Date()) {
   return date;
 }
 
-module.exports = { assignments, roleModules, managerScope, fail, dayStart };
+module.exports = { effectiveModules, assignments, roleModules, managerScope, fail, dayStart };

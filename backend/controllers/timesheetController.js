@@ -3,6 +3,8 @@ const { body, query, validationResult } = require('express-validator');
 const Timesheet = require('../models/Timesheet');
 const Employee = require('../models/Employee');
 const AuditLog = require('../models/AuditLog');
+const Task = require('../models/ProjectTask');
+const {validateEntries,same} = require('../utils/projectRules');
 
 const toMonday = (d) => {
   const x = new Date(d);
@@ -14,8 +16,6 @@ const toMonday = (d) => {
   return x;
 };
 
-const calcTotal = (entries = []) =>
-  entries.reduce((sum, e) => sum + (Number(e.hours) || 0), 0);
 
 // ---------- Validators ----------
 const validateUpsert = [
@@ -24,6 +24,8 @@ const validateUpsert = [
   body('entries').isArray({ min: 1, max: 100 }).withMessage('entries[] required'),
   body('entries.*.day').isInt({ min: 0, max: 6 }),
   body('entries.*.hours').isFloat({ min: 0, max: 24 }),
+  body('entries.*.taskId').optional({nullable:true,checkFalsy:true}).isMongoId(),
+  body('entries.*.projectId').optional({nullable:true,checkFalsy:true}).isMongoId(),
   body('entries.*.project').optional().isString(),
   body('entries.*.task').optional().isString(),
   body('entries.*.notes').optional().isString(),
@@ -70,16 +72,30 @@ const upsertTimesheet = async (req, res) => {
       return res.status(400).json({ message: 'Daily hours cannot exceed 24' });
     }
 
-    const totalHours = calcTotal(entries);
+    const previous = await Timesheet.findOne({tenantId,employeeId,weekStart:ws}).lean();
+    if (previous && ['Approved','Pending'].includes(previous.status)) return res.status(409).json({message:'Submitted and approved weeks are locked'});
+    if (req.body.revision !== undefined && String(req.body.revision || '') !== String(previous?.updatedAt?.toISOString() || '')) return res.status(409).json({message:'Timesheet changed elsewhere. Reload the week before saving.'});
+    const normalized = [];
+    for(const entry of entries){
+      if(!entry.taskId){normalized.push({...entry,taskId:undefined,projectId:undefined});continue;}
+      const task = await Task.findOne({_id:entry.taskId,tenantId,assigneeId:employeeId,archived:false}).populate('projectId','name archived').lean();
+      const old = previous?.entries.find(e=>same(e.taskId,entry.taskId)&&Number(e.day)===Number(entry.day));
+      if(!task || !task.projectId || task.projectId.archived){
+        if(!old) return res.status(403).json({message:'Choose a task assigned to this employee'});
+        // Historical rows remain editable only in an unlocked week, without altering identity.
+        normalized.push({...entry,project:old.project,task:old.task,projectId:old.projectId,taskId:old.taskId});
+      }else normalized.push({...entry,taskId:task._id,projectId:task.projectId._id,project:task.projectId.name,task:task.title});
+    }
+    const totalHours = validateEntries(normalized);
     const status = req.body.status === 'Draft' ? 'Draft' : 'Pending';
     if (status === 'Pending' && totalHours <= 0) return res.status(400).json({ message: 'Add hours before submitting' });
     if (role === 'Manager' && String(employeeId) !== String(userEmployeeId)) return res.status(403).json({ message: 'Submit only your own week' });
 
     const doc = await Timesheet.findOneAndUpdate(
-      { tenantId, employeeId, weekStart: ws, status: { $nin: ['Approved', 'Pending'] } },
+      { tenantId, employeeId, weekStart: ws, status: { $nin: ['Approved', 'Pending'] }, ...(previous ? {updatedAt:previous.updatedAt} : {}) },
       {
         $set: {
-          entries,
+          entries:normalized,
           totalHours,
           // any edit moves to Pending (unless already Approved and only approvers change it later)
           status,
@@ -87,9 +103,10 @@ const upsertTimesheet = async (req, res) => {
           rejectReason: '',
         },
       },
-      { upsert: true, new: true }
+      { upsert: !previous, new: true, runValidators:true }
     );
 
+    if (!doc) return res.status(409).json({message:'Timesheet changed elsewhere. Reload before saving.'});
     await new AuditLog({
       tenantId,
       userId: actorId,
@@ -100,6 +117,7 @@ const upsertTimesheet = async (req, res) => {
     res.status(200).json(doc);
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ message: 'Submitted and approved weeks are locked' });
+    if(err.status) return res.status(err.status).json({message:err.message});
     console.error('upsertTimesheet error:', err);
     res.status(500).json({ message: 'Server error' });
   }

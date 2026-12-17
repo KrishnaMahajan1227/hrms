@@ -7,6 +7,7 @@ const ShiftAssignment = require('../models/ShiftAssignment');
 const Leave = require('../models/Leave'); // for On-Leave integration
 const User = require('../models/User');
 const mongoose = require('mongoose');
+const {breakDuration,netHours}=require('../utils/workTime');
 const { requireOpenPeriod, lockSchedule } = require('../utils/attendancePolicy');
 
 // ---------- utilities ----------
@@ -32,7 +33,7 @@ const getEmployeeShift = async (tenantId, employeeId, onDate) => {
   return await Shift.findOne({ tenantId, isDefault: true });
 };
 
-const computeStatusFromShift = (shift, clockIn, clockOut) => {
+const computeStatusFromShift = (shift, clockIn, clockOut, breakMinutes=0) => {
   if (!shift) return { status: 'Present', isLate: false, overtimeMins: 0 }; // no shift rules
 
   const startM = parseHHMM(shift.startTime);
@@ -59,7 +60,7 @@ const computeStatusFromShift = (shift, clockIn, clockOut) => {
   let overtimeMins = 0;
 
   if (inM != null && outM != null) {
-    const workedMins = outM - inM;
+    const workedMins = Math.max(0, outM - inM - breakMinutes);
     const shiftMins = (endM - startM + 1440) % 1440;
     if (workedMins < Math.round(shiftMins * 0.5)) status = 'Half-Day';
     if (workedMins > shiftMins) overtimeMins = workedMins - shiftMins;
@@ -86,7 +87,7 @@ const punchIn = async (req, res) => {
     const shift = await getEmployeeShift(tenantId, employeeId, date);
     const row = att || new Attendance({ tenantId, employeeId, date });
     Object.assign(row, computeStatusFromShift(shift, now, null), { clockIn: now, clockOut: null,
-      method: req.body?.method || 'web', location: req.body?.location || '', notes: '' });
+      method: req.body?.method || 'web', location: req.body?.location || '', notes: '', breaks:[], breakMinutes:0 });
     return row.save({ session });
   });
   res.json(record);
@@ -102,16 +103,33 @@ const punchOut = async (req, res) => {
     if (!att) fail(409, 'No open punch within the past 24 hours. Use attendance regularisation for a missed punch.');
     await requireOpenPeriod(tenantId, att.date, att.date, session);
     const shift = await getEmployeeShift(tenantId, employeeId, att.date);
-    Object.assign(att, computeStatusFromShift(shift, att.clockIn, now), { clockOut: now,
-      location: att.location || req.body?.location || '', hoursWorked: (now - att.clockIn) / 3600000 });
+    for(const b of att.breaks||[])if(!b.end)b.end=now;
+    const minutes=breakDuration(att.breaks,att.clockIn,now);
+    Object.assign(att, computeStatusFromShift(shift, att.clockIn, now,minutes), { clockOut: now,breakMinutes:minutes,
+      location: att.location || req.body?.location || '', hoursWorked: netHours(att.clockIn,now,att.breaks) });
     return att.save({ session });
   });
   res.json(record);
 };
 
+const breakAction = async(req,res)=>{
+ const {tenantId,employeeId}=req.user;if(!employeeId)fail(403,'A linked employee profile is required');
+ const start=req.path.endsWith('break-start');
+ const row=await mongoose.connection.transaction(async session=>{
+  await lockSchedule(tenantId,employeeId,session);const now=new Date();
+  const att=await openPunch(tenantId,employeeId,now,session);if(!att)fail(409,'Check in before recording breaks');
+  await requireOpenPeriod(tenantId,att.date,att.date,session);
+  const opened=att.breaks.find(b=>!b.end);
+  if(start){if(opened)fail(409,'A break is already active');att.breaks.push({start:now});}
+  else {if(!opened)fail(409,'No active break');opened.end=now;}
+  att.breakMinutes=breakDuration(att.breaks.filter(b=>b.end),att.clockIn,now);
+  return att.save({session});
+ });res.json(row);
+};
 const adminUpsert = async (req, res) => {
   const { tenantId } = req.user;
-  const { employeeId, date, status, method = 'admin', location = '', notes = '' } = req.body;
+  const { employeeId, date, status, method = 'admin', location, notes = '' } = req.body;
+  if (req.user.employeeId && String(employeeId)===String(req.user.employeeId)) fail(403,'Ask another reviewer to correct your attendance');
   const day = dayStart(date);
   const clockIn = req.body.clockIn ? new Date(req.body.clockIn) : null;
   const clockOut = req.body.clockOut ? new Date(req.body.clockOut) : null;
@@ -123,10 +141,13 @@ const adminUpsert = async (req, res) => {
     await lockSchedule(tenantId, employeeId, session);
     await requireOpenPeriod(tenantId, day, day, session);
     const shift = await getEmployeeShift(tenantId, employeeId, day);
-    const computed = computeStatusFromShift(shift, clockIn, clockOut);
+    const existing=await Attendance.findOne({tenantId,employeeId,date:day}).session(session);
+    const breaks=clockIn?(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||clockOut||null})):[];
+    const minutes=breakDuration(breaks,clockIn,clockOut);
+    const computed = computeStatusFromShift(shift, clockIn, clockOut,minutes);
     return Attendance.findOneAndUpdate({ tenantId, employeeId, date: day }, { $set: {
       ...computed, status: status || (clockIn ? computed.status : 'Absent'), clockIn, clockOut,
-      hoursWorked: clockIn && clockOut ? (clockOut-clockIn) / 3600000 : 0, location, notes, method,
+      hoursWorked: netHours(clockIn,clockOut,breaks),breaks,breakMinutes:minutes,location:location ?? existing?.location ?? '', notes, method,
     } }, { session, runValidators: true, upsert: true, new: true });
   });
   res.json(record);
@@ -197,6 +218,7 @@ const markDaily = async (forDate = new Date()) => {
 module.exports = { getEmployeeShift, computeStatusFromShift,
   punchIn,
   punchOut,
+  breakAction,
   adminUpsert,
   list,
   meToday,
