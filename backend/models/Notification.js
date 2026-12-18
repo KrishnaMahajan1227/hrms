@@ -10,4 +10,5 @@ const notificationSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+notificationSchema.index({ tenantId:1, userId:1, read:1, createdAt:-1 });
 module.exports = mongoose.model('Notification', notificationSchema);

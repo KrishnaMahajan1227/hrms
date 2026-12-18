@@ -1,10 +1,10 @@
-> **Vercel deployment:** see `DEPLOY_VERCEL.md` for the current multi-service configuration. This source package does not contain a prebuilt dist or live environment files.
+> **Existing Vercel deployment** — Start with [the update and verification guide](PERFORMANCE.md).
 
 # HR Suite
 
-**Release hr-suite-2026.12.17** · React and Vite frontend · Express API · MongoDB
+**Patch performance-1** · React and Vite frontend · Express API · MongoDB
 
-The combined download contains both projects, their lockfiles, tests and the frontend source. Keep the `backend` and `frontend` folders beside each other. If using the individual downloads, extract both to the same parent folder. Each archive already includes its named folder.
+The combined download contains both projects, their lockfiles, tests and the frontend source. Keep the `backend` and `frontend` folders beside each other.
 
 ## Run with your current accounts
 
@@ -67,6 +67,4 @@ Open [the Vite development server](http://localhost:5173). The Vite proxy uses t
 
 ## Verification
 
-The release was tested with Node.js 24, a local MongoDB 7 replica set and synthetic accounts. All 40 automated tests passed with the database suite enabled. Checks covered tenant isolation, employee setup, roles, projects, attendance, leave, payroll, recruitment assignments, timesheets, targeted notices, goals, reviews, account recovery and exits. Frontend lint and production build passed.
-
-Chromium checks covered desktop and mobile navigation, first-login password change, employee creation, personal attendance routing, targeted delivery and read state, goal assignment, feedback, review calibration, timesheet submission and approval, and project creation. These checks used a separate test environment. They did not access your live records or run the Windows launcher on a Windows machine.
+See [PERFORMANCE.md](PERFORMANCE.md) for test coverage, local timing comparisons and deployment checks.

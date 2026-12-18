@@ -24,6 +24,8 @@ router.post('/', authMiddleware, roleMiddleware(['Admin', 'HR', 'Employee', 'Man
 // Everyone with module can list (in controller, Employee only sees self)
 router.get('/', authMiddleware, roleMiddleware(['Admin', 'HR', 'Employee', 'Manager']), getLeaves);
 
+router.get('/workspace', authMiddleware, roleMiddleware(['Admin','HR','Manager','Employee']), leaveCtrl.leaveWorkspace);
+
 // Status updates: HR/Admin for HR_Approved; Manager/Admin for Manager_Approved; any approver can Reject
 router.put('/:id', authMiddleware, roleMiddleware(['Admin', 'HR', 'Manager']), validateLeaveStatus, updateLeave);
 

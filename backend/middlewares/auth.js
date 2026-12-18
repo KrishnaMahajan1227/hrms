@@ -3,6 +3,32 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Employee = require('../models/Employee');
 
+const Company = require('../models/Company');
+const { Types } = require('mongoose');
+
+// One round trip. Every protected request still reads current account, workspace
+// and employee linkage. Never cache access decisions or trust JWT role claims.
+async function currentAccount(id) {
+  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) return null;
+  const [account] = await User.aggregate([
+    { $match: { _id: new Types.ObjectId(id) } },
+    { $project: { tenantId:1, role:1, name:1, email:1, duty:1, modules:1,
+      sessionVersion:1, disabled:1, mustChangePassword:1, activationRequired:1, activationExpires:1 } },
+    { $lookup: {
+      from: Company.collection.name, localField:'tenantId', foreignField:'tenantId',
+      pipeline: [{ $project:{status:1} }], as:'companies'
+    }},
+    { $lookup: {
+      from: Employee.collection.name, let:{account:'$_id', company:'$tenantId'},
+      pipeline: [
+        { $match:{ $expr:{ $and:[{$eq:['$userId','$$account']},{$eq:['$tenantId','$$company']}] } } },
+        { $limit:1 }, { $project:{_id:1,location:1} }
+      ], as:'profiles'
+    }}
+  ]);
+  return account;
+}
+
 const authMiddleware = async (req, res, next) => {
   const token = req.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token) return res.status(401).json({ code: 'SESSION_INVALID', message: 'No token, authorization denied' });
@@ -14,7 +40,7 @@ const authMiddleware = async (req, res, next) => {
     return res.status(401).json({ code: 'SESSION_INVALID', message: 'Token is not valid' });
   }
 
-  const user = await User.findById(decoded._id).select('tenantId role duty modules sessionVersion disabled mustChangePassword activationRequired activationExpires').lean();
+  const user = await currentAccount(decoded._id);
   if (!user || !user.tenantId || user.disabled || (user.activationExpires && user.activationExpires<=new Date()) || (decoded.version || 0) !== (user.sessionVersion || 0)) return res.status(401).json({ code: 'SESSION_INVALID', message: 'User not found' });
 
   const passwordAccess=req.baseUrl==='/api/auth' && ['/me','/logout','/password'].includes(req.path);
@@ -22,11 +48,14 @@ const authMiddleware = async (req, res, next) => {
     return res.status(403).json({message:'Change your initial password to continue.'});
   if (user.role==='Superadmin') {
     if (!(req.baseUrl==='/api/platform' || (req.baseUrl==='/api/auth' && ['/me','/logout','/password'].includes(req.path)))) return res.status(403).json({message:'Company access requires a company account'});
-  } else if (await require('../models/Company').exists({tenantId:user.tenantId,status:{$ne:'Active'}})) {
+  } else if (user.companies.some(company => company.status !== 'Active')) {
     return res.status(401).json({code:'SESSION_INVALID',message:'Workspace access is unavailable'});
   }
-  const employee = await Employee.findOne({ userId: user._id, tenantId: user.tenantId }).select('_id');
-  req.user = { ...user, modules:require('../utils/workforce').effectiveModules(user), employeeId: employee?._id || null };
+  const [employee] = user.profiles;
+  delete user.profiles;
+  delete user.companies;
+  req.user = { ...user, modules:require('../utils/workforce').effectiveModules(user),
+    employeeId:employee?._id || null, location:employee?.location || '' };
   next();
 };
 

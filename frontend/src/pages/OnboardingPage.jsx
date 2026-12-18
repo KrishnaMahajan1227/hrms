@@ -40,7 +40,7 @@ export default function OnboardingPage() {
   const loadEmployees = async () => {
     try {
       const [employees, users] = await Promise.all([
-        axios.get(api('/api/employees'), authHeaders()),
+        axios.get(api('/api/employees?fields=names'), authHeaders()),
         axios.get(api('/api/auth/users'), authHeaders()),
       ]);
       setEmployees(employees.data);

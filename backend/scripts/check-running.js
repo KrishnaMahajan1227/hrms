@@ -16,6 +16,8 @@ async function check() {
     '/projects',
     '/projects/roster',
     '/attendance',
+    '/attendance/me/calendar',
+    '/leaves/workspace',
     '/timesheets',
     '/leaves',
     '/workplace/bulletins',

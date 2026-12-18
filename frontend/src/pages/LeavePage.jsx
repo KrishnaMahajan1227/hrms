@@ -11,20 +11,9 @@ import { ViewSwitch } from '../components/PersonalView';
 import ProtectedRoute from '../components/ProtectedRoute';
 import { AuthContext } from '../context/authContext';
 
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  Title as ChartTitle,
-  Tooltip,
-  Legend,
-} from 'chart.js';
-import { Bar } from 'react-chartjs-2';
-
-import '../styles/LeavePage.css'; // <-- new scoped stylesheet (all rules under .leave-corp)
-
-ChartJS.register(CategoryScale, LinearScale, BarElement, ChartTitle, Tooltip, Legend);
+import { lazy, Suspense } from 'react';
+import '../styles/LeavePage.css';
+const Bar = lazy(() => import('../components/LeaveChart'));
 
 const api = (p) => `${apiBase}${p}`;
 const authHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
@@ -58,7 +47,12 @@ export default function LeavePage() {
   // core data
   const [leaves, setLeaves] = useState([]);
   const [balances, setBalances] = useState([]);
-  const [analytics, setAnalytics] = useState([]);
+  const analytics = useMemo(() => {
+    if (!canApproveHR || mine) return [];
+    const counts = new Map();
+    for (const row of leaves) counts.set(row.leaveType,(counts.get(row.leaveType)||0)+1);
+    return Array.from(counts, ([_id,count])=>({_id,count}));
+  },[leaves,canApproveHR,mine]);
   const [employees, setEmployees] = useState([]);
   const [locations, setLocations] = useState([]);
   const [employeeMe, setEmployeeMe] = useState(null);
@@ -110,62 +104,44 @@ export default function LeavePage() {
     const request = new AbortController(); pending.current = request;
     const config = { ...authHeaders(), signal:request.signal };
     try {
-      const [list,balance] = await Promise.all([
-        axios.get(api('/api/leaves'),config),axios.get(api('/api/leaves/balance'),config),
-      ]);
-      if (!request.signal.aborted) {setLeaves(list.data); setBalances(balance.data); setError('');}
+      const {data} = await axios.get(api('/api/leaves/workspace'),{
+        ...config, params:{view:mine?'mine':'team'}
+      });
+      if (request.signal.aborted) return;
+      setLeaves(data.leaves); setBalances(data.balances); setEmployees(data.employees);
+      setEmployeeMe(user.employeeId ? {_id:user.employeeId,location:data.location} : null);
+      setError('');
     } catch (e) {
       if (!request.signal.aborted) setError(e.response?.data?.message || 'Could not update leave requests.');
     } finally { if (!request.signal.aborted) setLoading(false); }
-  },[]);
+  },[mine,user.employeeId]);
   useQuietRefresh(loadCore,!busy && !showApply && !adjust && !rejecting && !loading);
 
-  const loadSupp = useCallback(async () => {
-    try {
-      if (isEmployee) {
-        if (!user.employeeId) return;
-        const res = await axios.get(api('/api/employees/me'), authHeaders());
-        setEmployeeMe(res.data || null);
-        if (res?.data?.location) setHolidayLoc(res.data.location);
-      } else {
-        setHolidayLoc('');
-        const res = await axios.get(api('/api/employees'), authHeaders());
-        setEmployees(Array.isArray(res.data) ? res.data : []);
-      }
-    } catch { /* Keep the page usable when supplemental data is unavailable. */ }
-    try {
-      if (canListLocations) {
-        const res = await axios.get(api('/api/org-structure/locations'), authHeaders());
-        setLocations(Array.isArray(res.data) ? res.data : []);
-      }
-    } catch { /* Keep the page usable when supplemental data is unavailable. */ }
-    try {
-      if (!mine && (role === 'Admin' || role === 'HR')) {
-        const res = await axios.get(api('/api/leaves/analytics'), authHeaders());
-        setAnalytics(Array.isArray(res.data) ? res.data : []);
-      }
-    } catch { /* Keep the page usable when supplemental data is unavailable. */ }
-  }, [isEmployee, role, mine, canListLocations, user.employeeId]);
-
-  const loadHolidays = useCallback(async () => {
-    try {
-      const from = new Date();
-      const to = new Date();
-      to.setDate(to.getDate() + 60);
-      const params = [];
-      params.push(`from=${localDay(from)}`);
-      params.push(`to=${localDay(to)}`);
-      if (holidayLoc) params.push(`location=${encodeURIComponent(holidayLoc)}`);
-      const res = await axios.get(api(`/api/holidays?${params.join('&')}`), authHeaders());
-      setHolidays(Array.isArray(res.data) ? res.data : []);
-    } catch {
-      setHolidays([]);
-    }
-  }, [holidayLoc]);
-
-  useEffect(() => { loadCore(); return ()=>pending.current?.abort(); }, [loadCore]);
-  useEffect(() => { loadSupp(); }, [loadSupp]);
-  useEffect(() => { loadHolidays(); }, [loadHolidays]);
+  useEffect(() => {
+    setLoading(true);
+    setLeaves([]); setBalances([]); setEmployeeMe(null); setEmployees([]);
+    loadCore();
+    return ()=>pending.current?.abort();
+  }, [loadCore]);
+  useEffect(() => {
+    if (!canListLocations) return;
+    const c = new AbortController();
+    axios.get(api('/api/org-structure/locations'),{signal:c.signal})
+      .then(({data})=>{if(!c.signal.aborted)setLocations(data)})
+      .catch(()=>{});
+    return ()=>c.abort();
+  },[canListLocations]);
+  useEffect(() => {
+    const c = new AbortController(), from = new Date(), to = new Date();
+    to.setDate(to.getDate()+60);
+    axios.get(api('/api/holidays'),{
+      params:{from:localDay(from),to:localDay(to),view:isEmployee?'mine':'team',
+        location:!isEmployee && holidayLoc ? holidayLoc : undefined},
+      signal:c.signal
+    }).then(({data})=>{if(!c.signal.aborted)setHolidays(data)})
+      .catch(()=>{if(!c.signal.aborted)setHolidays([])});
+    return ()=>c.abort();
+  },[isEmployee,holidayLoc]);
 
   // apply
   const openApply = () => {
@@ -400,7 +376,7 @@ export default function LeavePage() {
                   <Card.Header className="leave-corp__card-header">Leave Analytics</Card.Header>
                   <Card.Body>
                     {(analytics || []).length ? (
-                      <Bar
+                      <Suspense fallback={null}><Bar
                         data={{
                           labels: analytics.map(a => a._id),
                           datasets: [{
@@ -419,7 +395,7 @@ export default function LeavePage() {
                           },
                           scales: { y: { beginAtZero: true } },
                         }}
-                      />
+                      /></Suspense>
                     ) : <div className="text-muted">No analytics</div>}
                   </Card.Body>
                 </Card>

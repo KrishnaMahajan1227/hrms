@@ -1,4 +1,5 @@
 // Serverless-safe startup: one in-flight initialization per process. Never leak URI/credentials.
+const { checkSetup } = require('./schemaSetup');
 const messages = Object.freeze({
   MONGO_URI_MISSING: 'MongoDB connection string is not configured.',
   MONGO_URI_INVALID: 'MongoDB connection string is invalid.',
@@ -46,29 +47,36 @@ function createDatabaseInitializer({ mongoose, env = process.env, initializeComp
       const uri = databaseConfig(env);
       stage = 'connect';
       if (mongoose.connection.readyState !== 1) {
-        await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000, maxPoolSize: 10, minPoolSize: 0, maxIdleTimeMS: 60000 });
+        await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000, maxPoolSize: 10, maxConnecting: 4, minPoolSize: 0, maxIdleTimeMS: 60000 });
       }
       stage = 'topology';
       const hello = await mongoose.connection.db.admin().command({ hello: 1 });
       if (!hello.setName && hello.msg !== 'isdbgrid') throw new DatabaseStartupError('MONGO_REPLICA_REQUIRED');
       stage = 'indexes';
-      // Explicit index creation can retry after transient failures, unlike a rejected Model.init() cache.
-      // Do not serve writes without the existing unique-index guarantees.
-      const results = await Promise.allSettled(Object.values(mongoose.models).map(async model => {
-        try { await model.createCollection(); } catch (error) { if (error.code !== 48) throw error; }
-        await model.createIndexes();
-      }));
-      const failed = results.find(result => result.status === 'rejected');
-      if (failed) throw failed.reason;
-      for (const name of ['Department', 'Designation', 'Location']) {
-        const model = mongoose.model(name);
-        const indexes = await model.collection.indexes();
-        if (indexes.some(i => i.unique && i.name === 'tenantId_1_name_1') && indexes.some(i => i.unique && i.name === 'name_1')) {
-          try { await model.collection.dropIndex('name_1'); } catch (error) { if (error.code !== 27) throw error; }
+      const setup = await checkSetup(mongoose, env);
+      if (!setup?.ready) {
+        // Explicit index creation can retry after transient failures, unlike a rejected Model.init() cache.
+        // Do not serve writes without the existing unique-index guarantees.
+        const results = await Promise.allSettled(Object.values(mongoose.models).map(async model => {
+          // One native command per collection, preserving key order, uniqueness,
+          // TTL, text and partial-index options. This also creates missing collections.
+          const specs = model.schema.indexes().map(([key,options])=>({key,...options}));
+          if (specs.length) return model.collection.createIndexes(specs);
+          try { await model.createCollection(); } catch (error) { if (error.code !== 48) throw error; }
+        }));
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
+        for (const name of ['Department', 'Designation', 'Location']) {
+          const model = mongoose.model(name);
+          const indexes = await model.collection.indexes();
+          if (indexes.some(i => i.unique && i.name === 'tenantId_1_name_1') && indexes.some(i => i.unique && i.name === 'name_1')) {
+            try { await model.collection.dropIndex('name_1'); } catch (error) { if (error.code !== 27) throw error; }
+          }
         }
+        stage = 'platform';
+        await initializeCompanies();
+        await setup?.complete();
       }
-      stage = 'platform';
-      await initializeCompanies();
       if (mongoose.connection.readyState !== 1) throw new DatabaseStartupError('MONGO_UNREACHABLE');
       initialized = true;
       logger.log('[HR database] ready');

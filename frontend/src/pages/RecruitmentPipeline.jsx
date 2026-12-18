@@ -1,5 +1,5 @@
 import { apiBase } from '../api';
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Container, Row, Col, Card, Button, Form, Alert, Badge, Modal, Table } from 'react-bootstrap';
 import axios from 'axios';
 import ProtectedRoute from '../components/ProtectedRoute';
@@ -17,6 +17,8 @@ export default function RecruitmentPipeline() {
 
   const [jobs, setJobs] = useState([]);
   const [jobId, setJobId] = useState('');
+  const [jobsReady, setJobsReady] = useState(false);
+  const latest = useRef(null);
   const [q, setQ] = useState('');
   const [data, setData] = useState([]);
   const [dragId, setDragId] = useState(null);
@@ -53,24 +55,33 @@ export default function RecruitmentPipeline() {
       const rows = Array.isArray(res.data) ? res.data : [];
       setJobs(rows);
       if (rows.length) setJobId(current => current || rows[0]._id);
-    } catch { /* Keep the page usable when supplemental data is unavailable. */ }
+    } catch { /* The all-jobs view still works. */ }
+    finally { setJobsReady(true); }
   }, []);
 
   const load = useCallback(async () => {
+    latest.current?.abort();
+    const c = new AbortController();
+    latest.current = c;
     setErr('');
     try {
       const params = [];
       if (jobId) params.push(`jobId=${encodeURIComponent(jobId)}`);
       if (q) params.push(`q=${encodeURIComponent(q)}`);
-      const res = await axios.get(api(`/api/candidates${params.length ? `?${params.join('&')}` : ''}`), authHeaders());
+      const res = await axios.get(api(`/api/candidates${params.length ? `?${params.join('&')}` : ''}`), {...authHeaders(), signal:c.signal});
+      if (c.signal.aborted) return;
       setData(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
-      setErr(e?.response?.data?.message || 'Failed to load candidates');
+      if (!c.signal.aborted) setErr(e?.response?.data?.message || 'Failed to load candidates');
     }
   }, [jobId, q]);
 
   useEffect(() => { loadJobs(); }, [loadJobs]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!jobsReady) return;
+    const timer = setTimeout(load, q ? 180 : 0);
+    return () => {clearTimeout(timer);latest.current?.abort()};
+  }, [load, jobsReady, q]);
 
   const byStage = useMemo(() => {
     const map = Object.fromEntries(STAGES.map(s=>[s, []]));
@@ -251,7 +262,7 @@ export default function RecruitmentPipeline() {
               {jobs.map(j => <option key={j._id} value={j._id}>{j.title}</option>)}
             </Form.Select>
             <Form.Control placeholder="Search name/email/phone/tag" value={q} onChange={(e)=>setQ(e.target.value)} />
-            <Button variant="outline-secondary" onClick={()=>{setQ(''); load();}}>Clear</Button>
+            <Button variant="outline-secondary" onClick={()=>setQ('')}>Clear</Button>
           </Card.Body>
         </Card>
 

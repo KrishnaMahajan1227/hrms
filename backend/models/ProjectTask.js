@@ -12,4 +12,5 @@ const schema=new mongoose.Schema({
  archived:{type:Boolean,default:false},createdBy:{type:Id,ref:'User',required:true}
 },{timestamps:true});
 schema.index({tenantId:1,assigneeId:1,archived:1});schema.index({tenantId:1,projectId:1});
+schema.index({ tenantId:1, assigneeId:1, archived:1, dueDate:1 });
 module.exports=mongoose.model('ProjectTask',schema);

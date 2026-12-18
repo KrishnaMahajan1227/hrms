@@ -67,12 +67,12 @@ export default function Operations({ section }) {
   const [notice,setNotice] = useState('');
   const request = useRef(null);
   const submissionKey = useRef(null);
-  const load = useCallback(async (before) => {
+  const load = useCallback(async (before, fresh = false) => {
     request.current?.abort();
     const controller = new AbortController(); request.current = controller;
     setLoading(true);
     try {
-      const { data:result } = await axios.get(url+section, { params:{view,status:filter,before}, signal:controller.signal });
+      const { data:result } = await axios.get(url+section, { fresh, params:{view,status:filter,before}, signal:controller.signal });
       if (!controller.signal.aborted) setData(previous => before ? {...result,items:[...previous.items,...result.items]} : result);
     } catch (e) {
       if (!controller.signal.aborted) setError(e.response?.data?.message || 'Unable to load this workspace.');
@@ -90,7 +90,7 @@ export default function Operations({ section }) {
   }
   const isCases = section === 'cases';
   return <section className="work-page"><header className="work-head"><h1>{{cases:'Employee service desk',audit:'Audit log',insights:'Workforce overview'}[section]}</h1>
-    <button className="secondary-action" disabled={loading || busy} onClick={() => {setError('');load();}}>Refresh</button></header>
+    <button className="secondary-action" disabled={loading || busy} onClick={() => {setError('');load(undefined,true);}}>Refresh</button></header>
     {error && <p role="alert" className="alert alert-danger">{error}</p>}
     {notice && <p role="status" className="alert alert-success">{notice}</p>}
     {loading && !data && <small role="status">Loading…</small>}

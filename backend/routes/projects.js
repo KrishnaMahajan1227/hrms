@@ -42,21 +42,66 @@ async function projectInput(u,b,existing){
  return {name:text(b.name,140,true),description:text(b.description||'',4000),priority:pick(b.priority||'Medium',priorities),startDate,dueDate,ownerUserId,memberIds:members};
 }
 router.get('/roster',leaders,async(req,res)=>res.json(await roster(req.user)));
-router.get('/',async(req,res)=>{
- const u=req.user,base={tenantId:u.tenantId};
- const assigned=await Task.find({...base,assigneeId:u.employeeId,archived:false}).distinct('projectId');
- const filter=['Admin','HR'].includes(u.role)?base:{...base,$or:[{ownerUserId:u._id},{memberIds:u.employeeId},{_id:{$in:assigned}}]};
- const projects=await Project.find(filter).populate('ownerUserId','name').populate('memberIds','name department designation').sort({archived:1,updatedAt:-1}).lean();
- const ids=projects.map(p=>p._id);
- const tasks=await Task.find({...base,projectId:{$in:ids}}).populate('assigneeId','name department').sort({dueDate:1}).lean();
- const visible=tasks.filter(t=>['Admin','HR'].includes(u.role)||projects.some(p=>same(p._id,t.projectId)&&same(p.ownerUserId?._id,u._id))||canWork(u,{assigneeId:t.assigneeId?._id}));
- const hours=await Sheet.aggregate([{$match:base},{$unwind:'$entries'},{$match:{'entries.taskId':{$in:visible.map(t=>t._id)}}},{$group:{_id:'$entries.taskId',hours:{$sum:'$entries.hours'},approvedHours:{$sum:{$cond:[{$eq:['$status','Approved']},'$entries.hours',0]}}}}]);
- const work=new Map(hours.map(h=>[String(h._id),h]));
- res.json({projects:projects.map(p=>{const list=visible.filter(t=>same(t.projectId,p._id)&&!t.archived);return {...p,canManage:canManage(u,{...p,ownerUserId:p.ownerUserId?._id}),taskCount:list.length,completed:list.filter(t=>t.status==='Completed').length,progress:list.length?Math.round(list.reduce((s,t)=>s+t.progress,0)/list.length):0};}),tasks:visible.map(t=>({...t,actualHours:work.get(String(t._id))?.hours||0,approvedHours:work.get(String(t._id))?.approvedHours||0}))});
+router.get('/', async (req,res)=>{
+  const u = req.user, base = {tenantId:u.tenantId};
+  const companyView = ['Admin','HR'].includes(u.role);
+  const filter = {...base};
+  if (!companyView) {
+    filter.$or = [{ownerUserId:u._id}];
+    if (u.employeeId) {
+      const assigned = await Task.distinct('projectId',{...base,assigneeId:u.employeeId,archived:false});
+      filter.$or.push({memberIds:u.employeeId},{_id:{$in:assigned}});
+    }
+  }
+  const projects = await Project.find(filter)
+    .populate({path:'ownerUserId',select:'name',match:base})
+    .populate({path:'memberIds',select:'name department designation',match:base})
+    .sort({archived:1,updatedAt:-1}).lean();
+
+  // Restrict the database read itself to owned projects and assigned tasks.
+  const ids = projects.map(p=>p._id);
+  const taskFilter = {...base, projectId:{$in:ids}};
+  if (!companyView) {
+    const owned = projects.filter(p=>same(p.ownerUserId?._id,u._id)).map(p=>p._id);
+    taskFilter.$or = [{projectId:{$in:owned}}];
+    if (u.employeeId) taskFilter.$or.push({assigneeId:u.employeeId});
+  }
+  const visible = ids.length ? await Task.find(taskFilter)
+    .populate({path:'assigneeId',select:'name department',match:base}).sort({dueDate:1}).lean() : [];
+  const match = {'entries.taskId':{$in:visible.map(t=>t._id)}};
+  // Exclude unrelated weeks before expanding their entries. Filter again
+  // afterwards so unrelated entries in a matching week never count.
+  const hours = !visible.length ? [] : await Sheet.aggregate([
+    {$match:{...base,...match}}, {$unwind:'$entries'}, {$match:match},
+    {$group:{_id:'$entries.taskId',hours:{$sum:'$entries.hours'},
+      approvedHours:{$sum:{$cond:[{$eq:['$status','Approved']},'$entries.hours',0]}}}}
+  ]);
+  const work = new Map(hours.map(h=>[String(h._id),h]));
+  const byProject = new Map();
+  for (const task of visible) {
+    if (task.archived) continue;
+    const key = String(task.projectId);
+    const stats = byProject.get(key) || {count:0,completed:0,total:0};
+    stats.count++;
+    stats.completed += Number(task.status==='Completed');
+    stats.total += task.progress || 0;
+    byProject.set(key,stats);
+  }
+  res.json({
+    projects:projects.map(p=>{
+      const s = byProject.get(String(p._id));
+      return {...p,canManage:canManage(u,{...p,ownerUserId:p.ownerUserId?._id}),
+        taskCount:s?.count||0,completed:s?.completed||0,progress:s?Math.round(s.total/s.count):0};
+    }),
+    tasks:visible.map(t=>{
+      const totals = work.get(String(t._id));
+      return {...t,actualHours:totals?.hours||0,approvedHours:totals?.approvedHours||0};
+    })
+  });
 });
 router.get('/my-tasks',async(req,res)=>{
  const u=req.user;if(!u.employeeId)return res.json([]);
- const tasks=await Task.find({tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).populate('projectId','name archived').sort({dueDate:1}).lean();
+ const tasks=await Task.find({tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).select('title projectId startDate dueDate status').populate({path:'projectId',select:'name archived',match:{tenantId:u.tenantId}}).sort({dueDate:1}).lean();
  res.json(tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({_id:t._id,title:t.title,projectId:t.projectId._id,project:t.projectId.name,startDate:t.startDate,dueDate:t.dueDate,status:t.status})));
 });
 router.post('/',leaders,async(req,res)=>{

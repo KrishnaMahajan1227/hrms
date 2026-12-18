@@ -219,7 +219,11 @@ const getLeaveBalance = async (req, res) => {
     employees = await Employee.find(q, 'name leaveBalance');
   }
 
-  const formatted = employees.map((e) => ({
+  res.json(formatBalances(employees));
+};
+
+function formatBalances(employees) {
+  return employees.map((e) => ({
     employeeId: e._id,
     name: e.name,
     casual: e.leaveBalance?.casual ?? 0,
@@ -227,8 +231,28 @@ const getLeaveBalance = async (req, res) => {
     maternity: e.leaveBalance?.maternity ?? 0,
   }));
 
-  res.json(formatted);
-};
+}
+
+// Personal screens never need the company leave history or directory.
+// A manager's team view keeps the established direct-report rule and own balance.
+async function leaveWorkspace(req, res) {
+  const {tenantId, employeeId, role, location} = req.user;
+  const mine = role === 'Employee' || req.query.view === 'mine';
+  const personalBalance = mine || role === 'Manager';
+  const scope = mine ? {employeeId} : await managerScope(req.user, true);
+  const [rows, people] = await Promise.all([
+    Leave.find({tenantId, ...scope})
+      .populate({path:'employeeId',match:{tenantId},select:'name department location'})
+      .sort({createdAt:-1}).lean(),
+    Employee.find(personalBalance ? {tenantId, _id:employeeId} : {tenantId})
+      .select(personalBalance ? 'name leaveBalance' : 'name email leaveBalance'),
+  ]);
+  const balances = formatBalances(people);
+  const employees = personalBalance ? [] : people.map(({_id,name,email})=>({_id,name,email}));
+  res.json({ leaves:rows, balances, employees, location:personalBalance ? location : '' });
+}
+
+
 
 /* -------------------- NOTIFICATIONS -------------------- */
 const getNotifications = async (req, res) => {
@@ -287,6 +311,7 @@ const listMyApproved = async (req, res) => {
 };
 
 module.exports = {
+  leaveWorkspace,
   adjustBalance,
   validateLeave,
   validateLeaveStatus,

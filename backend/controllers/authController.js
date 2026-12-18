@@ -4,7 +4,9 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
 
-const dummyHash=bcrypt.hashSync(require('node:crypto').randomBytes(24).toString('hex'),10);
+// Fixed cost-10 dummy comparison for unknown logins. Avoid synchronous
+// password hashing when loading the API for an unrelated request.
+const dummyHash = '$2b$10$xhKm8.PZGvg4dQvXECyJoeiQt4pLZ3OWGe073tugVR7p3z.jjASCi';
 const validateLogin = [
   body('email').trim().isEmail().withMessage('Valid email is required'),
   body('password').isString().isLength({min:1,max:256}).withMessage('Password is required'),
@@ -24,8 +26,11 @@ const login = async (req, res) => {
   const valid = Buffer.byteLength(supplied)<=72 && await bcrypt.compare(supplied,user?.password || pending?.ownerPasswordHash || dummyHash);
   const expired=user?.activationExpires && user.activationExpires<=new Date();
   if(valid && pending?.ownerPasswordHash) return res.status(403).json({message:'Your company registration is awaiting Superadmin approval. Sign in again after approval.'});
-  if (!valid || !user || user.disabled ||
-      await require('../models/Company').exists({tenantId:user.tenantId,status:{$ne:'Active'}})) {
+  const [blocked, emp] = valid && user && !user.disabled ? await Promise.all([
+    require('../models/Company').exists({tenantId:user.tenantId,status:{$ne:'Active'}}),
+    Employee.findOne({ userId:user._id, tenantId:user.tenantId }).select('_id').lean(),
+  ]) : [true, null];
+  if (blocked) {
     return res.status(401).json({message:'Sign-in failed. Check your credentials or contact your administrator.'});
   }
 
@@ -33,7 +38,6 @@ const login = async (req, res) => {
 
   // ✅ find the Employee document linked to this user (for employeeId)
   //    (If the user is HR/Admin/Manager without an Employee doc, this will be null — that's fine.)
-  const emp = await Employee.findOne({ userId: user._id, tenantId: user.tenantId }).select('_id');
   const employeeId = emp ? emp._id : null;
 
   // sign JWT with employeeId so middlewares can read it quickly
@@ -60,12 +64,8 @@ const login = async (req, res) => {
 
 
 const getMe = async (req, res) => {
-  const u = await User.findById(req.user._id).lean();
-  if (!u) return res.status(404).json({ message: 'User not found' });
-
-  const emp = await Employee.findOne({ userId: u._id, tenantId: u.tenantId }).select('_id');
-  const employeeId = emp ? emp._id : null;
-
+  const u = req.user;
+  const employeeId = u.employeeId;
   res.json({
     user: {
       _id: u._id,
@@ -74,7 +74,7 @@ const getMe = async (req, res) => {
       role: u.role, duty: u.duty, mustChangePassword:!!(u.mustChangePassword || u.activationRequired || u.activationExpires),
       tenantId: u.tenantId,
       employeeId,                                            // ✅ make it available on refresh
-      modules: require('../utils/workforce').effectiveModules(u),
+      modules: u.modules,
     },
   });
 };

@@ -105,6 +105,56 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     await call(hr.token,'PUT','/leaves/balance/'+employee.id,adjust,204);
     await call(hr.token,'PUT','/leaves/balance/'+employee.id,adjust,409);
   });
+  await t.test('calendar uses the session profile, office and a bounded date range',async()=>{
+    const from=new Date(future), to=new Date(future);
+    from.setDate(from.getDate()-15);to.setDate(to.getDate()+15);
+    const range='?from='+from.toLocaleDateString('en-CA')+'&to='+to.toLocaleDateString('en-CA');
+    const route='/attendance/me/calendar';
+    const privateDay=await call(hr.token,'POST','/holidays',{name:'Other office',date:day,isOptional:true,location:'Mumbai'},201);
+    try {
+      const view=await call(employee.token,'GET',route+range+'&location=Mumbai&targetEmployeeId='+other.id);
+      assert.equal(view.profile._id,employee.id);
+      assert.equal(view.profile.leaveBalance.casual,9);
+      assert.equal(view.profile.userId,undefined);
+      assert(view.records.length && view.records.every(row=>row.employeeId===employee.id));
+      assert(view.leaves.length && view.leaves.every(row=>row.status==='Manager_Approved'));
+      assert(!view.holidays.some(h=>h._id===privateDay._id));
+      assert(view.holidays.some(h=>h.location==='Pune'));
+      assert.equal((await call(manager.token,'GET',route+range+'&targetEmployeeId='+employee.id)).profile._id,manager.id);
+      await call(employee.token,'GET',route+'?from=2026-01-01&to=2026-05-01',undefined,400);
+      await call(employee.token,'GET',route+'?from=2026-02-30&to=2026-03-01',undefined,400);
+      await call(null,'GET',route+range,undefined,401);
+    } finally {await call(hr.token,'DELETE','/holidays/'+privateDay._id,undefined,200);}
+  });
+  await t.test('team paging respects reporting scope and keeps legacy attendance responses intact',async()=>{
+    const path='/attendance?page=1';
+    const team=await call(manager.token,'GET',path);
+    assert(team.rows.length && team.rows.every(r=>[manager.id,employee.id].includes(r.employeeId._id)));
+    assert.equal(team.hasMore,false);
+    assert.equal((await call(manager.token,'GET',path+'&targetEmployeeId='+other.id)).rows.length,0);
+    assert((await call(employee.token,'GET',path+'&targetEmployeeId='+other.id)).rows.every(r=>r.employeeId._id===employee.id));
+    assert(Array.isArray(await call(employee.token,'GET','/attendance')));
+    await call(manager.token,'GET','/attendance?page=-1',undefined,400);
+    assert((await call(hr.token,'GET','/employees?fields=names')).every(e=>!e.userId && !e.leaveBalance));
+  });
+  await t.test('leave workspace separates team and personal views, balances and employee choices',async()=>{
+    const path='/leaves/workspace?view=';
+    const mine=await call(employee.token,'GET',path+'team');
+    assert(mine.leaves.length && mine.leaves.every(l=>l.employeeId._id===employee.id));
+    assert.deepEqual(mine.balances.map(b=>b.employeeId),[employee.id]);
+    assert.deepEqual(mine.employees,[]);
+    const team=await call(manager.token,'GET',path+'team');
+    assert(team.leaves.some(l=>l.employeeId._id===employee.id));
+    assert.deepEqual(team.balances.map(b=>b.employeeId),[manager.id]);
+    assert.deepEqual(team.employees,[]);
+    assert.equal((await call(manager.token,'GET',path+'mine')).leaves.length,0);
+    assert.equal((await call(other.token,'GET',path+'mine')).leaves.length,0);
+    assert((await call(hr.token,'GET',path+'team')).employees.some(e=>e._id===employee.id));
+    const personal=await call(hr.token,'GET',path+'mine');
+    assert.deepEqual(personal.balances.map(b=>b.employeeId),[hr.id]);
+    assert.equal(personal.leaves.length,0);
+    assert.deepEqual(personal.employees,[]);
+  });
   await t.test('targeted notices, scheduled reminders and removal', async () => {
     const form = {title:'Submit hours',body:'Complete your Friday timesheet',kind:'Reminder',audience:'Employee'};
     const post = await call(hr.token,'POST','/workplace/bulletins',form,201);

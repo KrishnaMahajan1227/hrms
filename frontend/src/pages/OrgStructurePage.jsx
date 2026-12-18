@@ -4,7 +4,6 @@ import { Container, Table, Button, Modal, Form, Alert, Row, Col, Card } from 're
 import { AuthContext } from '../context/authContext';
 import ProtectedRoute from '../components/ProtectedRoute';
 import axios from 'axios';
-import { motion as Motion } from 'framer-motion';
 import '../styles/OrgStructurePage.css';
 
 const OrgStructurePage = () => {
@@ -138,7 +137,7 @@ const OrgStructurePage = () => {
                       </thead>
                       <tbody>
                         {departments.length ? departments.map((dept) => (
-                          <Motion.tr key={dept._id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }}>
+                          <tr key={dept._id} className="org-row-enter">
                             <td className="org-strong">{dept.name}</td>
                             <td className="text-end">
                               <div className="d-inline-flex gap-2">
@@ -162,7 +161,7 @@ const OrgStructurePage = () => {
                                 </Button>
                               </div>
                             </td>
-                          </Motion.tr>
+                          </tr>
                         )) : (
                           <tr><td colSpan="2" className="text-center text-muted">No departments found</td></tr>
                         )}
@@ -187,7 +186,7 @@ const OrgStructurePage = () => {
                       </thead>
                       <tbody>
                         {designations.length ? designations.map((desig) => (
-                          <Motion.tr key={desig._id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }}>
+                          <tr key={desig._id} className="org-row-enter">
                             <td className="org-strong">{desig.name}<small className='d-block text-muted'>{departments.find(d=>d._id===desig.departmentId)?.name || 'All departments'}</small></td>
                             <td className="text-end">
                               <div className="d-inline-flex gap-2">
@@ -211,7 +210,7 @@ const OrgStructurePage = () => {
                                 </Button>
                               </div>
                             </td>
-                          </Motion.tr>
+                          </tr>
                         )) : (
                           <tr><td colSpan="2" className="text-center text-muted">No designations found</td></tr>
                         )}
@@ -236,7 +235,7 @@ const OrgStructurePage = () => {
                       </thead>
                       <tbody>
                         {locations.length ? locations.map((loc) => (
-                          <Motion.tr key={loc._id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }}>
+                          <tr key={loc._id} className="org-row-enter">
                             <td className="org-strong">{loc.name}</td>
                             <td className="text-end">
                               <div className="d-inline-flex gap-2">
@@ -260,7 +259,7 @@ const OrgStructurePage = () => {
                                 </Button>
                               </div>
                             </td>
-                          </Motion.tr>
+                          </tr>
                         )) : (
                           <tr><td colSpan="2" className="text-center text-muted">No locations found</td></tr>
                         )}

@@ -30,11 +30,10 @@ router.get('/', authMiddleware, async (req, res, next) => {
     return res.json(await require('../models/Employee').find({ tenantId: req.user.tenantId }).select('name department designation'));
   }
   if (req.user.role !== 'Manager') return next();
-  res.json(await require('../models/Employee').find({ tenantId: req.user.tenantId, managerUserId: req.user._id }).select('name department designation location'));
-});
+  res.json(await require('../models/Employee').find({ tenantId: req.user.tenantId, managerUserId: req.user._id }).select('name department designation location').lean());
+}, roleMiddleware(['Admin', 'HR']), getEmployees);
 // Generic routes after
 router.post('/', authMiddleware, roleMiddleware(['Admin', 'HR']), validateEmployee, createEmployee);
-router.get('/', authMiddleware, roleMiddleware(['Admin', 'HR']), getEmployees);
 router.get('/:id', authMiddleware, roleMiddleware(['Admin', 'HR']), getEmployeeById);
 router.put('/:id', authMiddleware, roleMiddleware(['Admin', 'HR']), validateEmployee, updateEmployee);
 router.delete('/:id', authMiddleware, roleMiddleware(['Admin', 'HR']), deleteEmployee);

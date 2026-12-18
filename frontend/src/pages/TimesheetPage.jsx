@@ -120,7 +120,7 @@ function TimesheetWorkspace() {
     warn('');
     setTasks([]);
     axios
-      .get(apiBase + '/api/projects/my-tasks', { signal: ctrl.signal })
+      .get(apiBase + '/api/projects/my-tasks', { signal: ctrl.signal, fresh:loadAttempt>0 })
       .then((r) => setTasks(r.data))
       .catch(() => {
         if (!ctrl.signal.aborted) warn('Assigned tasks could not be loaded. Reload the week to retry.');
@@ -152,7 +152,7 @@ function TimesheetWorkspace() {
         if (mine && !user.employeeId)
           throw new Error('Ask HR to link your employee profile to use weekly timesheets.');
         const response = await axios.get(url, {
-          params: query,
+          params: query, fresh:loadAttempt>0,
           signal: request.signal,
         });
         if (request.signal.aborted) return;

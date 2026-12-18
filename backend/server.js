@@ -9,12 +9,12 @@ require('dotenv').config({ quiet: true, path: require('node:path').join(__dirnam
 // The HR calendar uses Indian local dates, including in serverless functions.
 process.env.TZ = process.env.VERCEL ? 'Asia/Kolkata' : (process.env.TZ || 'Asia/Kolkata');
 const cors = require('cors');
-const cron = require('node-cron');
+
 const { timingSafeEqual } = require('node:crypto');
 const { previousIndiaDate } = require('./utils/attendanceSchedule');
 const { createDatabaseInitializer, classify } = require('./config/runtimeDatabase');
 const RELEASE = 'hr-suite-2026.12.17';
-const PATCH = 'vercel-db-fix-2';
+const PATCH = 'performance-1';
 
 // Routes
 const authRoutes = require('./routes/auth');
@@ -168,7 +168,7 @@ const { ensureDatabase } = createDatabaseInitializer({
 async function startLocal() {
   await ensureDatabase();
   // Local/long-running installations retain the original attendance schedule.
-  cron.schedule('59 23 * * *', async () => {
+  require('node-cron').schedule('59 23 * * *', async () => {
     try {
       await markDaily(new Date());
       console.log('[Cron] Attendance auto-mark complete');

@@ -169,19 +169,58 @@ const list = async (req, res) => {
   }
   if (status) q.status = status;
 
-  const rows = await Attendance.find({ $and: [q, await managerScope(req.user, true)] })
-    .populate('employeeId', 'name email department location')
-    .sort({ date: -1 });
-
-  res.json(rows);
+  const query = Attendance.find({ $and: [q, await managerScope(req.user, true)] });
+  // Existing integrations may still request the original array response.
+  if (req.query.page !== undefined) {
+    const page = Number(req.query.page), size = 50;
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) fail(400,'Invalid page');
+    const rows = await query.sort({date:-1,_id:-1}).skip((page-1)*size).limit(size+1)
+      .populate({path:'employeeId',select:'name',match:{tenantId}}).lean();
+    return res.json({rows:rows.slice(0,size), hasMore:rows.length>size});
+  }
+  res.json(await query.populate('employeeId','name email department location').sort({date:-1}));
 };
 
-// ---------- Summary for employee: today ----------
+// Read a bounded calendar using the authenticated profile only. A caller cannot
+// substitute a tenant, employee or office in the query string.
+async function personalCalendar(req, res) {
+  const { tenantId, employeeId, location, modules } = req.user;
+  if (!employeeId) fail(404, 'Employee profile not linked');
+  const { from, to } = req.query;
+  const valid = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && Number.isFinite(+dayStart(value)) && dayStart(value).toLocaleDateString('en-CA') === value;
+  if (!valid(from) || !valid(to)) fail(400, 'Choose valid calendar dates.');
+  const start = dayStart(from), end = dayStart(to);
+  if (end < start || end - start > 45 * 86400000) fail(400, 'Choose a single calendar month.');
+  const date = { $gte:start, $lte:end };
+  const includeLeave = modules.includes('LeaveManagement');
+  const [profile, today, records, holidays, leaves] = await Promise.all([
+    Employee.findOne({ _id:employeeId, tenantId }).select('leaveBalance location'),
+    todayRecord(tenantId, employeeId),
+    Attendance.find({ tenantId, employeeId, date }).sort({ date:-1 }).lean(),
+    includeLeave ? Holiday.find({ tenantId, date:{...date,$lte:new Date(+end+86400000-1)},
+      location:{ $in:['',null,location] } }).sort({ date:1 }).lean() : [],
+    includeLeave ? Leave.find({ tenantId, employeeId, status:'Manager_Approved',
+      startDate:{ $lte:end }, endDate:{ $gte:start } })
+      .select('startDate endDate leaveType status isHalfDay halfDaySession reason').sort({ startDate:1 }).lean() : [],
+  ]);
+  if (!profile) fail(404, 'Employee profile not linked');
+  res.json({ profile, today, records, holidays, leaves });
+}
+
+// Overnight open punches take precedence, even when a calendar row for today exists.
+async function todayRecord(tenantId, employeeId) {
+  const now = new Date();
+  const [open, today] = await Promise.all([
+    openPunch(tenantId, employeeId, now).lean(),
+    Attendance.findOne({tenantId, employeeId, date:dayStart(now)}).lean()
+  ]);
+  return open || today || null;
+}
+
 const meToday = async (req, res) => {
   const { tenantId, employeeId } = req.user;
-  const d = normalizeDate(new Date());
-  const att = await openPunch(tenantId, employeeId, new Date()) || await Attendance.findOne({ tenantId, employeeId, date: d });
-  res.json(att || null);
+  res.json(await todayRecord(tenantId, employeeId));
 };
 
 // ---------- auto mark Absent / On-Leave (run daily) ----------
@@ -215,7 +254,7 @@ const markDaily = async (forDate = new Date()) => {
   }
 };
 
-module.exports = { getEmployeeShift, computeStatusFromShift,
+module.exports = { personalCalendar, getEmployeeShift, computeStatusFromShift,
   punchIn,
   punchOut,
   breakAction,

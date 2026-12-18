@@ -31,11 +31,12 @@ test('Combined queue permits reviewers and checks tenant, report scope and leave
   process.env.JWT_SECRET=require('crypto').randomBytes(32).toString('hex');
   const Employee=require('../models/Employee');
   const User=require('../models/User');
-  const Company=require('../models/Company');
+  const ids={Employee:'a'.repeat(24),Manager:'b'.repeat(24)};
   const query=v=>({select(){return this},populate(){return this},sort(){return this},lean(){return v}});
-  t.mock.method(User,'findById',role=>query({_id:role,role,tenantId:'A'}));
-  t.mock.method(Company,'exists',async()=>false);
-  t.mock.method(Employee,'findOne',()=>({select:async()=>({_id:'self'})}));
+  t.mock.method(User,'aggregate',async stages=>{
+    const role=Object.keys(ids).find(key=>ids[key]===String(stages[0].$match._id));
+    return [{_id:role,role,tenantId:'A',companies:[{status:'Active'}],profiles:[{_id:'self'}]}];
+  });
   t.mock.method(Employee,'distinct',async(field,where)=>{
     assert.deepEqual(where,{tenantId:'A',managerUserId:'Manager'});return ['report'];
   });
@@ -51,7 +52,7 @@ test('Combined queue permits reviewers and checks tenant, report scope and leave
   const server=app.listen(0,'127.0.0.1');
   t.after(()=>server.close());
   await require('events').once(server,'listening');
-  const get=role=>fetch('http://127.0.0.1:'+server.address().port+'/api/workplace/approvals',{headers:{Authorization:'Bearer '+jwt.sign({_id:role},process.env.JWT_SECRET)}});
+  const get=role=>fetch('http://127.0.0.1:'+server.address().port+'/api/workplace/approvals',{headers:{Authorization:'Bearer '+jwt.sign({_id:ids[role]},process.env.JWT_SECRET)}});
   assert.equal((await get('Employee')).status,403);
   const res=await get('Manager');
   assert.equal(res.status,200);

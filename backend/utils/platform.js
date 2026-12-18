@@ -12,10 +12,19 @@ const temporaryAccess = () => ({
 });
 
 async function initializeCompanies() {
-  const tenants = await User.distinct('tenantId',{role:{$ne:'Superadmin'}});
-  for (const tenantId of tenants) {
-    try { await Company.updateOne({tenantId},{$setOnInsert:{name:tenantId,status:'Active'}},{upsert:true}); }
-    catch (error) { if (error.code !== 11000 || !await Company.exists({tenantId})) throw error; }
+  const [tenants, existing] = await Promise.all([
+    User.distinct('tenantId',{role:{$ne:'Superadmin'}}), Company.distinct('tenantId')
+  ]);
+  const known = new Set(existing);
+  const missing = tenants.filter(id => !known.has(id));
+  if (missing.length) {
+    try {
+      await Company.bulkWrite(missing.map(tenantId => ({ updateOne: {
+        filter: { tenantId }, update: { $setOnInsert: { tenantId, name:tenantId, status:'Active' } }, upsert:true
+      }})), {ordered:false});
+    } catch (error) {
+      if (error.code !== 11000 || await Company.countDocuments({tenantId:{$in:missing}}) !== missing.length) throw error;
+    }
   }
   const password=process.env.SUPERADMIN_INITIAL_PASSWORD;
   if (!password) return;

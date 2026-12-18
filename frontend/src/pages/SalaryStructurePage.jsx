@@ -35,7 +35,7 @@ export default function SalaryStructurePage() {
     setErr('');
     try {
       const [emps, structs] = await Promise.all([
-        axios.get(api('/api/employees'), authHeaders()),
+        axios.get(api('/api/employees?fields=names'), authHeaders()),
         axios.get(api('/api/payroll/salary-structures'), authHeaders()),
       ]);
       setEmployees(Array.isArray(emps.data) ? emps.data : []);

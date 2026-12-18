@@ -12,6 +12,8 @@ router.post('/break-start',authMiddleware,roleMiddleware(['Employee','HR','Manag
 router.post('/break-end',authMiddleware,roleMiddleware(['Employee','HR','Manager','Admin']),moduleMiddleware(['Attendance']),ctrl.breakAction);
 router.get('/me/today', authMiddleware, roleMiddleware(['Employee','HR','Manager','Admin']),moduleMiddleware(['Attendance']), ctrl.meToday);
 
+router.get('/me/calendar', authMiddleware, roleMiddleware(['Employee','HR','Manager','Admin']), moduleMiddleware(['Attendance']), ctrl.personalCalendar);
+
 // HR/Admin override/backfill
 router.post('/admin/upsert', authMiddleware, roleMiddleware(['Admin','HR']), ctrl.adminUpsert);
 

@@ -29,4 +29,6 @@ const attendanceSchema = new mongoose.Schema({
 // Ensure 1 record per employee per date
 attendanceSchema.index({ tenantId: 1, employeeId: 1, date: 1 }, { unique: true });
 
+attendanceSchema.index({ tenantId:1, date:-1, _id:-1 });
+attendanceSchema.index({ tenantId:1, employeeId:1, clockOut:1, clockIn:-1 });
 module.exports = mongoose.model('Attendance', attendanceSchema);

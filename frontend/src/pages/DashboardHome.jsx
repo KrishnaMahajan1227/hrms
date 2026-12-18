@@ -32,19 +32,16 @@ export default function DashboardHome() {
     refreshRequest.current = controller;
     const refresh = async () => {
       try {
-        const response = await axios.get(apiBase + "/api/workplace/overview", {
-          signal: controller.signal,
+        const config = {signal:controller.signal};
+        const overview = axios.get(apiBase+'/api/workplace/overview',config).then(({data})=>{
+          if (!controller.signal.aborted) setData(data);
         });
-        setData(response.data);
-        setError("");
-        if (user.employeeId && user.modules.includes("Attendance")) {
-          const { data: today } = await axios.get(
-            apiBase + "/api/attendance/me/today",
-            { signal: controller.signal },
-          );
-          setPunch(today);
-          setPunchReady(true);
-        }
+        const clock = user.employeeId && user.modules.includes('Attendance')
+          ? axios.get(apiBase+'/api/attendance/me/today',config).then(({data})=>{
+            if (!controller.signal.aborted) { setPunch(data); setPunchReady(true); }
+          }) : null;
+        await Promise.all([overview,clock]);
+        if (!controller.signal.aborted) setError('');
       } catch {
         if (!controller.signal.aborted)
           setError("Unable to refresh the dashboard.");

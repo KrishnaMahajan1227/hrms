@@ -22,4 +22,7 @@ shiftId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shift', default: null },
 
 });
 
+employeeSchema.index({ tenantId:1, userId:1 });
+employeeSchema.index({ tenantId:1, managerUserId:1 });
+employeeSchema.index({ tenantId:1, name:1 });
 module.exports = mongoose.model('Employee', employeeSchema);

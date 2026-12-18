@@ -39,12 +39,13 @@ export default function Workplace({ section }) {
   const [loading, setLoading] = useState(true);
   const load = useCallback(
     async (signal) => {
-      const { data } = await axios.get(url('workplace/' + section), { signal });
-      setRows(data);
-      if (section === 'requests' && user.employeeId) {
-        const response = await axios.get(url('workplace/optional-holidays'), { signal });
-        setHolidays(response.data);
-      }
+      const [requests, optional] = await Promise.all([
+        axios.get(url('workplace/' + section), {signal}),
+        section === 'requests' && user.employeeId ? axios.get(url('workplace/optional-holidays'), {signal}) : null,
+      ]);
+      if (signal?.aborted) return;
+      setRows(requests.data);
+      if (optional) setHolidays(optional.data);
     },
     [section, user.employeeId],
   );

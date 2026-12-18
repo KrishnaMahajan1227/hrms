@@ -16,4 +16,6 @@ const schema = new mongoose.Schema({
   reviewedAt: Date,
 }, { timestamps: true });
 schema.index({ tenantId: 1, employeeId: 1, date: 1 }, { unique: true, partialFilterExpression: { active: true } });
+schema.index({ tenantId:1, status:1, createdAt:1 });
+schema.index({ tenantId:1, employeeId:1, createdAt:-1 });
 module.exports = mongoose.model('WorkRequest', schema);

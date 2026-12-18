@@ -1,6 +1,6 @@
 import { useSearchParams } from "react-router-dom";
 import { apiBase } from "../api";
-import { useCallback,useState, useEffect, useContext } from "react";
+import { useCallback,useState, useEffect, useContext, useMemo } from "react";
 import {
   Container,
   Table,
@@ -61,7 +61,20 @@ const EmployeeMasterPage = () => {
   const [pwInfo, setPwInfo] = useState({ password: "", name: "", email: "" });
 
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [received, setReceived] = useState(false);
+  const {names, reportsByManager} = useMemo(()=>{
+    const names = new Map(managers.map(m=>[m._id,m.name]));
+    const reportsByManager = new Map();
+    for(const employee of employees){
+      if(employee.userId?._id) names.set(employee.userId._id,employee.name);
+      const id = employee.managerUserId;
+      if(!id) continue;
+      if(!reportsByManager.has(id)) reportsByManager.set(id,[]);
+      reportsByManager.get(id).push(employee);
+    }
+    return {names,reportsByManager};
+  },[employees,managers]);
 
   const fetchData = useCallback(async (sync = false,signal) => {
     setLoading(true);
@@ -71,16 +84,17 @@ const EmployeeMasterPage = () => {
 
       setError('');
       const errors=[];
-      if (sync && user.role === "Admin") {
-        try { await axios.post(apiBase+"/api/employees/sync-reporting-roles",{},config); }
-        catch { errors.push('Reporting roles could not be synced.'); }
-      }
+      // Render the directory as soon as it arrives. Setup options and manager
+      // choices may still be loading, so keep edit controls disabled until ready.
       const results = await Promise.allSettled(['','/placement-options','/reporting-managers'].map(
-        suffix=>axios.get(apiBase+'/api/employees'+suffix,config)
+        async suffix=>{
+          const result=await axios.get(apiBase+'/api/employees'+suffix,{...config, fresh:sync});
+          if(!suffix && !signal?.aborted){ setEmployees(result.data);setReceived(true); }
+          return result;
+        }
       ));
       if(signal?.aborted)return;
-      const [emp,placement,manager]=results;
-      if(emp.status==='fulfilled')setEmployees(emp.value.data);
+      const [directory,placement,manager]=results;
       if(placement.status==='fulfilled'){
         const options=placement.value.data;
         setDepartments(options.departments);
@@ -90,6 +104,19 @@ const EmployeeMasterPage = () => {
       }
       if(manager.status==='fulfilled')setManagers(manager.value.data);
       results.forEach((r,i)=>{if(r.status==='rejected')errors.push(['Employees','Departments','Reporting managers'][i]+' unavailable. '+(r.reason.response?.data?.message||''));});
+      // Existing designation sync is only necessary for legacy mismatches.
+      // Never promote from a self-entered title. The server verifies the audit.
+      if(user.role==='Admin' && directory.value?.headers?.['x-hr-check-reporting']==='1'){
+        try {
+          const {data} = await axios.post(apiBase+'/api/employees/sync-reporting-roles',{},config);
+          if(data.updated && !signal?.aborted){
+            const [list,leaders] = await Promise.all(['','/reporting-managers'].map(
+              suffix=>axios.get(apiBase+'/api/employees'+suffix,config)
+            ));
+            if(!signal?.aborted){setEmployees(list.data);setManagers(leaders.data)}
+          }
+        } catch { if(!signal?.aborted)errors.push('Reporting roles could not be synced.'); }
+      }
       if(errors.length)setError(errors.join(' '));
     } catch (err) {
       if(!signal?.aborted)setError(err.response?.data?.message || "Failed to fetch data");
@@ -99,7 +126,7 @@ const EmployeeMasterPage = () => {
   },[user.role]);
   useEffect(() => {
     const controller=new AbortController();
-    fetchData(true,controller.signal);
+    fetchData(false,controller.signal);
     return ()=>controller.abort();
   }, [fetchData]);
 
@@ -376,7 +403,7 @@ const EmployeeMasterPage = () => {
                   placeholder="Name, email or department"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  disabled={loading}
+                  disabled={!received}
                 />
               </InputGroup>
               <Button
@@ -470,13 +497,7 @@ const EmployeeMasterPage = () => {
                           </td>
                           <td data-label="Location">{employee.location}</td>
                           <td data-label="Reports to">
-                            {(employee.managerUserId &&
-                              (employees.find(
-                                (e) => e.userId?._id === employee.managerUserId,
-                              )?.name ||
-                                managers.find(
-                                  (m) => m._id === employee.managerUserId,
-                                )?.name)) ||
+                            {names.get(employee.managerUserId) ||
                               (employee.managerUserId
                                 ? "Unavailable manager"
                                 : "Unassigned")}
@@ -520,7 +541,7 @@ const EmployeeMasterPage = () => {
                     ) : (
                       <tr>
                         <td colSpan="6" className="text-center text-muted py-4">
-                          No employees found
+                          {!received && loading ? 'Opening directory…' : 'No employees found'}
                         </td>
                       </tr>
                     )}
@@ -539,9 +560,7 @@ const EmployeeMasterPage = () => {
                   ["Manager", "Admin", "HR"].includes(e.userId.role),
               )
               .map((manager) => {
-                const reports = employees.filter(
-                  (e) => e.managerUserId === manager.userId._id,
-                );
+                const reports = reportsByManager.get(manager.userId._id) || [];
                 return (
                   <div className="py-2 border-bottom" key={manager._id}>
                     <strong>{manager.name}</strong>

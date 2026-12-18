@@ -1,4 +1,4 @@
-# HRMS Vercel database startup fix (vercel-db-fix-2)
+# HRMS Vercel database startup fix (performance-1)
 
 ## Redeploy
 
@@ -9,7 +9,7 @@
 
 ## Check endpoints in the live browser
 
-- `/api/health`: returns HTTP 200 and `{"status":"running","release":"hr-suite-2026.12.17","patch":"vercel-db-fix-2"}` without needing MongoDB. A 404, HTML, or a function error suggests service routing, build or entrypoint trouble; inspect runtime logs.
+- `/api/health`: returns HTTP 200 and `{"status":"running","release":"hr-suite-2026.12.17","patch":"performance-1"}` without needing MongoDB. A 404, HTML, or a function error suggests service routing, build or entrypoint trouble; inspect runtime logs.
 - `/api/ready` (also `/api`): HTTP 200 with `database: "connected"` means database initialization completed. HTTP 503 includes a safe diagnostic `code`. These endpoints never expose credentials or raw database errors.
 - `/login`: test sign-in only after readiness passes. The frontend now allows a longer cold start and differentiates errors instead of displaying the same generic message.
 
@@ -24,4 +24,4 @@
 | MONGO_INDEX_CONFLICT | Inspect duplicate records or conflicting indexes; back up before migration. Do not blindly delete records or indexes. |
 | MONGO_INITIALIZATION_FAILED / PLATFORM_INITIALIZATION_FAILED | Vercel runtime logs (stage and code), database permissions and initial platform configuration. |
 
-No production database changes, credentials, deployment or Git push were performed in preparing this patch. Full application build and live MongoDB tests require installed dependencies and an authorized test deployment. New isolated tests use a fake MongoDB adapter; they verify control flow, not connectivity to Atlas. Run `npm ci` in both services, then `npm test` in backend and `npm run build` in frontend. The separate workflow test requires a disposable replica-set `TEST_MONGO_URI`.
+See [PERFORMANCE.md](PERFORMANCE.md) for local test results and how to repeat setup after a database restore.

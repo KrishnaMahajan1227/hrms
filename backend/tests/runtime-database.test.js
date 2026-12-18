@@ -6,8 +6,12 @@ const env = { MONGO_URI: 'mongodb+srv://example.invalid/hr_test', JWT_SECRET: 'x
 const quiet = { log() {}, error() {} };
 function fake() {
   const connection = Object.assign(new EventEmitter(), { readyState: 0 });
-  connection.db = { admin: () => ({ command: async () => ({ setName: 'rs0' }) }) };
-  const model = { createCollection: async () => {}, createIndexes: async () => {}, collection: { indexes: async () => [], dropIndex: async () => {} } };
+  let marker;
+  connection.db = { collection: () => ({
+    findOne: async () => marker,
+    updateOne: async (_, op) => { marker = op.$set; },
+  }), admin: () => ({ command: async () => ({ setName: 'rs0' }) }) };
+  const model = { schema: { indexes: () => [[{tenantId:1,name:1},{unique:true}]] }, createCollection: async () => {}, collection: { createIndexes:async()=>{}, indexes: async () => [], dropIndex: async () => {} } };
   let connects = 0, platforms = 0;
   const mongoose = { connection, models: { Department: model, Designation: model, Location: model }, model: () => model, connect: async () => { connects++; connection.readyState = 1; } };
   const initializer = createDatabaseInitializer({ mongoose, env, initializeCompanies: async () => { platforms++; }, logger: quiet });
@@ -21,7 +25,7 @@ test('accepts Vercel MongoDB alias and rejects missing or local hosted config', 
   assert.throws(() => databaseConfig({ ...env, MONGO_URI: 'mongodb://localhost:27017/test' }), { code: 'MONGO_URI_LOCAL' });
   assert.throws(() => databaseConfig({ ...env, JWT_SECRET: 'short' }), { code: 'JWT_SECRET_INVALID' });
 });
-test('concurrent cold starts share initialization, warm requests reuse it, disconnect retries', async () => {
+test('concurrent cold starts share initialization, warm requests reuse it, disconnect reconnects without repeating completed schema work', async () => {
   const f = fake();
   const a = f.ensureDatabase(), b = f.ensureDatabase();
   assert.equal(a,b);
@@ -30,7 +34,11 @@ test('concurrent cold starts share initialization, warm requests reuse it, disco
   assert.deepEqual(f.counts(),[1,1]);
   f.connection.readyState = 0; f.connection.emit('disconnected');
   await f.ensureDatabase();
-  assert.deepEqual(f.counts(),[2,2]);
+  assert.deepEqual(f.counts(),[2,1]);
+  f.model.schema.indexes = () => [[{tenantId:1},{}]];
+  f.connection.readyState = 0; f.connection.emit('disconnected');
+  await f.ensureDatabase();
+  assert.deepEqual(f.counts(),[3,2]);
 });
 test('connection rejection can retry and error message never includes connection string', async () => {
   const f = fake(), original = f.mongoose.connect;
@@ -42,10 +50,10 @@ test('connection rejection can retry and error message never includes connection
 });
 test('index failures do not mark database ready, and can retry without reconnecting', async () => {
   const f = fake();
-  f.model.createIndexes = async () => { throw Object.assign(new Error('private data'), { code: 11000 }); };
+  f.model.collection.createIndexes = async () => { throw Object.assign(new Error('private data'), { code: 11000 }); };
   await assert.rejects(f.ensureDatabase(), { code: 'MONGO_INDEX_CONFLICT' });
   assert.deepEqual(f.counts(),[1,0]);
-  f.model.createIndexes = async () => {};
+  f.model.collection.createIndexes = async () => {};
   await f.ensureDatabase();
   assert.deepEqual(f.counts(),[1,1]);
 });
@@ -64,4 +72,44 @@ test('frontend differentiates verified startup errors, proxy HTML, timeout and h
   assert.match(apiStartupMessage(200,null),/routing/);
   assert.match(apiStartupMessage(503,{release:'other',code:'MONGO_URI_MISSING'}),/function failed/);
   assert.equal(apiStartupMessage(200,{release,database:'connected'}),'');
+});
+
+test('a failed platform setup is never published as ready', async () => {
+  const f=fake();
+  let attempts=0;
+  const init=createDatabaseInitializer({
+    mongoose:f.mongoose,env,logger:quiet,
+    initializeCompanies:async()=>{if(++attempts===1)throw new Error('failed')},
+  });
+  await assert.rejects(init.ensureDatabase(), {code:'PLATFORM_INITIALIZATION_FAILED'});
+  await init.ensureDatabase();
+  assert.equal(attempts,2);
+  await f.ensureDatabase();
+  assert.deepEqual(f.counts(),[1,0]);
+});
+
+test('forced schema setup checks indexes even with a completed marker', async () => {
+  const f=fake();
+  await f.ensureDatabase();
+  const forced=createDatabaseInitializer({
+    mongoose:f.mongoose,env:{...env,HR_FORCE_SETUP:'1'},logger:quiet,initializeCompanies:async()=>{},
+  });
+  f.model.collection.createIndexes=async()=>{throw Object.assign(new Error('conflict'),{code:85})};
+  await assert.rejects(forced.ensureDatabase(),{code:'MONGO_INDEX_CONFLICT'});
+});
+
+test('one index command per collection retains compound, partial and TTL definitions', async () => {
+  const f = fake();
+  const groups = [];
+  f.model.schema.indexes = () => [
+    [{tenantId:1,employeeId:1},{unique:true,partialFilterExpression:{active:true}}],
+    [{expiresAt:1},{expireAfterSeconds:0}]
+  ];
+  f.model.collection.createIndexes = async specs => groups.push(specs);
+  await f.ensureDatabase();
+  assert.equal(groups.length,3);
+  assert.deepEqual(groups[0],[
+    {key:{tenantId:1,employeeId:1},unique:true,partialFilterExpression:{active:true}},
+    {key:{expiresAt:1},expireAfterSeconds:0}
+  ]);
 });

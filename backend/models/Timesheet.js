@@ -27,4 +27,7 @@ const TimesheetSchema = new mongoose.Schema({
 
 TimesheetSchema.index({ tenantId: 1, employeeId: 1, weekStart: 1 }, { unique: true });
 
+TimesheetSchema.index({ tenantId:1, status:1, weekStart:1 });
+TimesheetSchema.index({ tenantId:1, weekStart:1 });
+TimesheetSchema.index({ tenantId:1, 'entries.taskId':1 });
 module.exports = mongoose.model('Timesheet', TimesheetSchema);

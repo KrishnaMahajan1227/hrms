@@ -1,4 +1,5 @@
 import { localDay as ymd, localMinute, punchInstant } from '../localDate.mjs';
+import { calendarRange } from '../routes/preload';
 import { apiBase } from '../api';
 import { useCallback, useState, useEffect, useContext, useMemo, useRef } from 'react';
 import {
@@ -42,6 +43,8 @@ export default function AttendancePage() {
   const rows = isEmployee ? personalRows : teamRows;
   const [punchReady,setPunchReady] = useState(false);
   const [employees, setEmployees] = useState([]);
+  const [filterError,setFilterError] = useState(false);
+  const [filterAttempt,retryFilter] = useState(0);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -60,7 +63,13 @@ export default function AttendancePage() {
   const inFlight = useRef(null);
 
   // HR/Manager filters + modal
-  const [f, setF] = useState({ from: '', to: '', employeeId: '', status: '' });
+  const [f, setFilters] = useState({ from: '', to: '', employeeId: '', status: '' });
+  const [page, setPage] = useState(1);
+  const [hasMore,setHasMore] = useState(false);
+  function setF(next) { setPage(1); setFilters(next); }
+  const viewKey = isEmployee ? 'mine/'+ymd(month) : JSON.stringify([page,f]);
+  const [displayed,setDisplayed] = useState('');
+  const changing = displayed !== viewKey;
   const [showAdmin, setShowAdmin] = useState(false);
   const [formAdmin, setFormAdmin] = useState({ employeeId: '', date: '', clockIn: '', clockOut: '', status: '', notes: '' });
 
@@ -81,36 +90,33 @@ export default function AttendancePage() {
     try {
       if (isEmployee) {
         if (!user?.employeeId) return;
-        const start = new Date(month); start.setDate(1-start.getDay());
-        const end = new Date(month.getFullYear(), month.getMonth()+1, 0);
-        end.setDate(end.getDate()+6-end.getDay());
-        const range = {from:ymd(start),to:ymd(end)};
-        const [profile,record,attendance] = await Promise.all([
-          get('/api/employees/me'), get('/api/attendance/me/today'),
-          get('/api/attendance',{...range,targetEmployeeId:user.employeeId}),
-        ]);
+        const data = await get('/api/attendance/me/calendar', calendarRange(month));
         if (controller.signal.aborted) return;
-        setMe(profile); setToday(record || null); setPunchReady(true); setPersonalRows(attendance);
-        if (user.modules?.includes('LeaveManagement')) {
-          const [holidayRows,leaveRows] = await Promise.all([
-            get('/api/holidays',{...range,location:profile.location}),get('/api/leaves/me',range),
-          ]);
-          if (controller.signal.aborted) return;
-          setHolidays(holidayRows); setLeaves(leaveRows);
-        }
+        setMe(data.profile); setToday(data.today); setPunchReady(true);
+        setPersonalRows(data.records); setHolidays(data.holidays); setLeaves(data.leaves);
       } else {
-        const [records,people] = await Promise.all([
-          get('/api/attendance',{from:f.from || undefined,to:f.to || undefined,status:f.status || undefined,targetEmployeeId:f.employeeId || undefined}),
-          get('/api/employees'),
-        ]);
+        const records = await get('/api/attendance',{
+          page,from:f.from || undefined,to:f.to || undefined,status:f.status || undefined,
+          targetEmployeeId:f.employeeId || undefined
+        });
         if (controller.signal.aborted) return;
-        setTeamRows(records); setEmployees(people);
+        setTeamRows(records.rows); setHasMore(records.hasMore);
       }
+      setDisplayed(viewKey);
       setErr('');
     } catch (error) {
       if (!controller.signal.aborted) setErr(error.response?.data?.message || 'Attendance could not be updated.');
     } finally { if (!controller.signal.aborted) setLoading(false); }
-  },[isEmployee,month,user?.employeeId,user?.modules,f]);
+  },[isEmployee,month,user?.employeeId,f,page,viewKey]);
+  useEffect(()=>{
+    if (isEmployee) return;
+    const c = new AbortController();
+    setFilterError(false);
+    axios.get(api('/api/employees'),{signal:c.signal,params:{fields:'names'}})
+      .then(({data})=>{if(!c.signal.aborted)setEmployees(data)})
+      .catch(()=>{if(!c.signal.aborted)setFilterError(true)});
+    return ()=>c.abort();
+  },[isEmployee,filterAttempt]);
   useEffect(()=>{load();return ()=>inFlight.current?.abort();},[load]);
   useQuietRefresh(load,!busy && !loading && !showAdmin && !showLeave && !showWFH && !showOD);
   useEffect(()=>{
@@ -339,12 +345,17 @@ export default function AttendancePage() {
               onChange={mine=>setParams(mine?{}:{view:'team'},{replace:true})}/>}
           </div>
 
-          {err && !showAdmin && <Alert variant="danger" className="attn-alert">{err}</Alert>}
+          {err && !showAdmin && <Alert variant="danger" className="attn-alert">{err}
+            {changing && <Button size="sm" variant="link" onClick={()=>{setErr('');load()}}>Retry</Button>}
+          </Alert>}
+          {!isEmployee && filterError && <Alert variant="warning">Could not load the employee filter.
+            <Button size="sm" variant="link" onClick={()=>retryFilter(n=>n+1)}>Retry</Button>
+          </Alert>}
           {msg && <Alert variant="success" className="attn-alert">{msg}</Alert>}
 
           {isEmployee && !linked && (role==='Employee' ? <p>Ask HR to link your employee profile to this login.</p> : <StaffProfile/>)}
           {/* EMPLOYEE DASHBOARD */}
-          {isEmployee && linked && (
+          {isEmployee && linked && !(changing && err) && (
             <>
               {/* tiles */}
               <Row className="g-3 mb-3 attendance-actions">
@@ -380,8 +391,8 @@ export default function AttendancePage() {
                       <div className="d-flex justify-content-between align-items-center">
                         <h6 className="mb-0">Leave</h6>
                       </div>
-                      <div className="mt-2">CL Balance: <strong>{me?.leaveBalance?.casual ?? 0}</strong></div>
-                      <div>SL Balance: <strong>{me?.leaveBalance?.sick ?? 0}</strong></div>
+                      <div className="mt-2">CL Balance: <strong>{me?.leaveBalance?.casual ?? '—'}</strong></div>
+                      <div>SL Balance: <strong>{me?.leaveBalance?.sick ?? '—'}</strong></div>
                       {typeof me?.leaveBalance?.maternity === 'number' && <div>ML Balance: <strong>{me.leaveBalance.maternity}</strong></div>}
                       <div className="mt-2">
                         <Button variant="success" onClick={() => { setApply({ ...apply, type: 'Casual' }); setShowLeave(true); }}>Apply</Button>
@@ -422,7 +433,7 @@ export default function AttendancePage() {
                   <Card className="attn-card mb-3">
                     <Card.Header className="attn-card__header fw-semibold">Monthly Status</Card.Header>
                     <Card.Body>
-                      {loading || !monthlyStats ? (
+                      {loading || changing || !monthlyStats ? (
                         <div className="text-center py-4"><Spinner animation="border" /></div>
                       ) : (
                         <>
@@ -454,7 +465,7 @@ export default function AttendancePage() {
                   <Card className="attn-card">
                     <Card.Header className="attn-card__header">This Week</Card.Header>
                     <Card.Body>
-                      {loading ? <div className="text-center py-4"><Spinner animation="border" /></div> : (
+                      {loading || (changing && !err) ? <div className="text-center py-4"><Spinner animation="border" /></div> : (
                         <div className="table-wrap">
                           <Table bordered responsive hover className="attn-table m-0">
                             <thead><tr><th>Date</th><th>Status</th><th>Hours</th></tr></thead>
@@ -483,7 +494,7 @@ export default function AttendancePage() {
                       </div>
                     </Card.Header>
                     <Card.Body className="attn-calendar__card-body">
-                      {loading ? <div className="text-center py-5"><Spinner animation="border" /></div> : (
+                      {loading || (changing && !err) ? <div className="text-center py-5"><Spinner animation="border" /></div> : (
                         <div className="attn-calendar">
                           <div className="attn-calendar__dow">
                             {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => (
@@ -677,9 +688,16 @@ export default function AttendancePage() {
               </Card>
 
               <Card className="attn-card">
-                <Card.Header className="attn-card__header">Attendance Records</Card.Header>
+                <Card.Header className="attn-card__header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                  Attendance Records
+                  {(page > 1 || hasMore) && <nav aria-label="Attendance pages" className="d-flex align-items-center gap-2">
+                    <Button size="sm" variant="outline-secondary" disabled={page===1||busy} onClick={()=>setPage(p=>p-1)}>Previous</Button>
+                    <small aria-live="polite">Page {page}</small>
+                    <Button size="sm" variant="outline-secondary" disabled={!hasMore||changing||busy} onClick={()=>setPage(p=>p+1)}>Next</Button>
+                  </nav>}
+                </Card.Header>
                 <Card.Body>
-                  {loading ? <div className="text-center py-4"><Spinner animation="border" /></div> : (
+                  {loading || (changing && !err) ? <div className="text-center py-4"><Spinner animation="border" /></div> : (
                     <div className="table-wrap">
                       <Table bordered responsive hover className="attn-table m-0">
                         <thead>
@@ -690,7 +708,7 @@ export default function AttendancePage() {
                           </tr>
                         </thead>
                         <tbody>
-                          {rows.length ? rows.map(r => (
+                          {!changing && rows.length ? rows.map(r => (
                             <tr key={r._id}>
                               <td>{new Date(r.date).toLocaleDateString()}</td>
                               <td>{r.employeeId?.name || '—'}</td>

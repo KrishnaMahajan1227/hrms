@@ -6,9 +6,10 @@ export default function useQuietRefresh(refresh, enabled = true) {
   useEffect(() => { latest.current = refresh; }, [refresh]);
   useEffect(() => {
     if (!enabled) return;
-    let pending = false;
+    let pending = false, last = 0;
     async function check() {
-      if (pending || document.visibilityState !== 'visible') return;
+      if (pending || document.visibilityState !== 'visible' || Date.now()-last < 1000) return;
+      last = Date.now();
       pending = true;
       try { await latest.current(); } finally { pending = false; }
     }

@@ -32,7 +32,7 @@ export default function ShiftsPage() {
       const [sRes, aRes, eRes] = await Promise.all([
         axios.get(api('/api/shifts'), authHeaders()),
         axios.get(api('/api/shifts/assign'), authHeaders()),
-        axios.get(api('/api/employees'), authHeaders()),
+        axios.get(api('/api/employees?fields=names'), authHeaders()),
       ]);
       setShifts(sRes.data || []);
       setAssignments(aRes.data || []);

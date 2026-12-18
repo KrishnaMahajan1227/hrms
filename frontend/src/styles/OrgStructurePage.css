@@ -196,3 +196,8 @@
   .org-structure-pro .org-title { font-size: 20px; }
   .org-structure-pro .org-container { padding: 16px; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes org-row-in { from { opacity: 0 } to { opacity: 1 } }
+  .org-row-enter { animation: org-row-in .2s ease-out; }
+}

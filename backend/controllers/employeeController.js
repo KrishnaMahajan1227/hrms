@@ -69,8 +69,13 @@ const createEmployee = async (req, res) => {
 const getEmployees = async (req, res) => {
   const { tenantId } = req.user;
   try {
+    if (req.query.fields === 'names') {
+      return res.json(await Employee.find({tenantId}).select('name email').lean());
+    }
     // populate email + modules for edit form prefill
     const employees = await Employee.find({ tenantId }).populate('userId', 'email modules role disabled duty');
+    if (req.user.role==='Admin' && employees.some(e=>e.userId?.role==='Employee' && !e.userId.disabled && managerialTitle(e.designation)))
+      res.set('X-HR-Check-Reporting','1');
     res.json(employees);
   } catch (error) {
     console.error('Error fetching employees:', error);

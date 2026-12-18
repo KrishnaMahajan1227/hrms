@@ -27,12 +27,18 @@ export default function TopBar({mobile,drawer,compact,onToggle}) {
   useEffect(()=>{
     if(!canLoad)return;
     const c=new AbortController();
-    const load=()=>axios.get(apiBase+'/api/workplace/notifications',{signal:c.signal})
-      .then(r=>setCount(r.data.length)).catch(()=>{});
-    load();
-    window.addEventListener('inbox-update',load);
-    return ()=>{c.abort();window.removeEventListener('inbox-update',load)};
-  },[canLoad,user._id,loc.pathname]);
+    let timer, sequence = 0;
+    const load=()=>{
+      const id=++sequence;
+      axios.get(apiBase+'/api/workplace/notifications',{signal:c.signal})
+        .then(r=>{if(id===sequence && !c.signal.aborted)setCount(r.data.length)}).catch(()=>{});
+    };
+    const schedule=()=>{clearTimeout(timer);timer=setTimeout(load,120)};
+    // Let the current screen start its own request first. No route-change poll.
+    schedule();
+    window.addEventListener('inbox-update',schedule);
+    return ()=>{clearTimeout(timer);c.abort();window.removeEventListener('inbox-update',schedule)};
+  },[canLoad,user._id]);
   useQuietRefresh(()=>window.dispatchEvent(new Event('inbox-update')),canLoad);
   const home = { label: "Dashboard", path: "/dashboard", to: "/dashboard" };
   const groups = workspaceMenu(user);

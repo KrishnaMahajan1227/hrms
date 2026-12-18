@@ -1,11 +1,19 @@
 import {Link,useLocation} from 'react-router-dom';
 import {workspaceMenu,selectedDestination} from './workspaceMenu.mjs';
+import {preloadScreen} from '../routes/preload';
 import Identity from './Identity';
 import NavIcon from './NavIcon';
 import {ChevronDown,X,Users,BriefcaseBusiness,Wallet,Target,LifeBuoy,CalendarDays,KeyRound} from 'lucide-react';
 import {useEffect,useMemo,useRef,useState} from 'react';
 const icons={'Daily work':CalendarDays,'People & access':Users,Hiring:BriefcaseBusiness,Payroll:Wallet,Performance:Target,'Support & reports':LifeBuoy,Account:KeyRound};
 export default function SidebarNav({user,compact,mobile,onNavigate}){
+ const hover=useRef();
+ useEffect(()=>()=>clearTimeout(hover.current),[]);
+ function intent(to,wait=100){
+   clearTimeout(hover.current);
+   if (!wait) preloadScreen(to,user);
+   else hover.current=setTimeout(()=>preloadScreen(to,user),wait);
+ }
  const home=user.role==='Employee'?'/attendance':'/dashboard';
  const loc=useLocation(),nav=useRef(null);
  const sections=useMemo(()=>workspaceMenu(user),[user]);
@@ -18,7 +26,13 @@ export default function SidebarNav({user,compact,mobile,onNavigate}){
    return ()=>cancelAnimationFrame(handle);
  },[current,loc,compact]);
  function item(l){
-   return <Link key={l.to} className="side-link" title={l.label} aria-label={l.label} to={l.to} onClick={onNavigate} aria-current={active(l)?'page':undefined}><NavIcon path={l.path}/><span>{l.label}</span></Link>
+   return <Link key={l.to} className="side-link" title={l.label} aria-label={l.label} to={l.to}
+    onPointerEnter={e=>{if(e.pointerType==='mouse'&&!active(l))intent(l.to)}}
+    onPointerLeave={()=>clearTimeout(hover.current)}
+    onPointerDown={()=>{if(!active(l))intent(l.to,0)}}
+    onFocus={e=>{if(e.target.matches(':focus-visible')&&!active(l))intent(l.to)}}
+    onBlur={()=>clearTimeout(hover.current)}
+    onClick={onNavigate} aria-current={active(l)?'page':undefined}><NavIcon path={l.path}/><span>{l.label}</span></Link>
  }
  return <aside className="studio-sidebar" id="app-sidebar">
  <div className="side-brand">{compact?<Link to={home} aria-label="HR Suite home"><img src="/suite.svg" width="31" alt=""/></Link>:<Identity to={home}/>}

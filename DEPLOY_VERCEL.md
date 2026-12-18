@@ -1,10 +1,6 @@
-# HRMS — single Vercel project with two services
+# HR Suite on Vercel
 
-**Patch: vercel-db-fix-2** — see [TROUBLESHOOT_VERCEL.md](TROUBLESHOOT_VERCEL.md) for health checks and startup diagnostics.
-
-Repository provided by the owner: https://github.com/KrishnaMahajan1227/hrms.git
-
-Production branch: NOT verified. Check Vercel Project Settings → Git / Production Branch before pushing. No Git push or live deployment was performed.
+For the current deployment, follow [PERFORMANCE.md](PERFORMANCE.md). Keep the same project, production branch and two services. Check [startup diagnostics](TROUBLESHOOT_VERCEL.md) if readiness fails.
 
 ## Deploy
 
@@ -35,15 +31,6 @@ The source archive deliberately excludes real `.env` files and uploaded data. Co
 - `frontend`: Vite, public `/` and non-API routes. Service-scoped SPA fallback supports React Router refreshes; existing browser security headers are retained.
 - No private service and no runtime server-to-server calls were found in the active code. The Vite SPA calls the public same-origin backend from the browser. Internal Vercel service bindings only resolve in runtime functions, not static browser code, so none are declared. External MongoDB is not a Vercel service binding.
 
-## Serverless changes
+## Server startup
 
-- The Express app is exported without opening a listener or an in-memory scheduler on Vercel. MongoDB is initialized lazily and the initialization promise is reused per function instance; failures return HTTP 503 and can retry. Existing replica-set and unique-index checks remain. Index creation is explicitly retried on initialization failures, and disconnected instances can reinitialize. The backend function has a 60-second duration setting.
-- Hosted attendance schedule: `0 19 * * *` UTC = 00:30 IST next day, processing the previous Indian calendar day. This intentionally avoids marking the new day if the scheduler is delayed across midnight. The local Node server still runs at 23:59 IST. Legacy Vercel Cron configuration is used; verify availability in the project and scheduler logs. Hobby timing is not minute-precise. Large employee sets may require batching or higher function duration; no load test was possible.
-- Windows launchers use `start.cjs`, which builds from source. For local use restore `backend/.env` privately and run `node start.cjs` (or `START-HR.cmd`). The old compiled build and legacy uploaded files are not included.
-- Existing unused Cloudinary/email helper modules refer to dependencies not in the package manifest; no active route importing those helpers was found. They are unchanged; this deployment does not activate those features.
-
-## Validation performed
-
-Source syntax checks, JSON/lockfile consistency checks, archive verification, isolated attendance calendar tests, and six new dependency-free database startup/diagnostic tests. Dependency installation could not complete (npm registry unavailable in this environment and cache incomplete), so full Vite build, Express integration tests, MongoDB connectivity and Vercel deploy were not verified. Run `npm ci` in both services, `npm run build` in frontend, and `npm test` in backend. Full database workflows require a separate replica-set `TEST_MONGO_URI`. Use current Vercel CLI `vercel dev` from root to verify service routing before production.
-
-References: https://vercel.com/docs/services ; https://vercel.com/docs/services/config-reference ; https://vercel.com/kb/guide/vercel-services ; https://vercel.com/kb/guide/ship-a-express-app-on-vercel
+The backend reuses the in-flight database connection and successful schema setup. The existing attendance schedule and routing in `vercel.json` are unchanged. Local startup uses `node start.cjs`. For test results, see [PERFORMANCE.md](PERFORMANCE.md).

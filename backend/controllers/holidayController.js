@@ -39,9 +39,8 @@ const list = async (req, res) => {
       q.date.$lte = t;
     }
   }
-  if (req.user.role === 'Employee') {
-    const employee = await require('../models/Employee').findOne({ tenantId, _id: req.user.employeeId }).select('location');
-    q.location = { $in: ['', null, employee?.location || ''] };
+  if (req.user.role === 'Employee' || req.query.view === 'mine') {
+    q.location = { $in: ['', null, req.user.location || ''] };
   } else if (location) q.location = { $in: ['', null, location] };
 
   const rows = await Holiday.find(q).sort({ date: 1 });

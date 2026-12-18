@@ -48,17 +48,18 @@ router.post('/companies',async(req,res)=>{
 });
 
 router.get('/companies',async(req,res)=>{
-  const companies=await Company.find({tenantId:{$ne:platformTenant}}).select('+ownerPasswordHash').sort({createdAt:-1}).lean();
-  const contacts=new Map(companies.map(c=>[c.tenantId,c.contactEmail]));
-  const admins=await User.find({role:'Admin',disabled:{$ne:true},email:{$in:companies.map(c=>c.contactEmail).filter(Boolean)}})
-    .select('tenantId email activationExpires').lean();
-  const owners=new Map(admins.filter(u=>contacts.get(u.tenantId)===u.email).map(u=>[u.tenantId,u]));
-  const counts=await User.aggregate([
+  const [companies, admins, counts] = await Promise.all([
+    Company.find({tenantId:{$ne:platformTenant}}).select('+ownerPasswordHash').sort({createdAt:-1}).lean(),
+    User.find({role:'Admin',disabled:{$ne:true}}).select('tenantId email activationExpires').lean(),
+    User.aggregate([
     {$match:{role:{$ne:'Superadmin'},tenantId:{$ne:platformTenant}}},
     {$group:{_id:'$tenantId',total:{$sum:1},
       disabled:{$sum:{$cond:[{$eq:['$disabled',true]},1,0]}},
       setup:{$sum:{$cond:[{$and:[{$ne:['$disabled',true]},{$or:[{$eq:['$activationRequired',true]},{$ne:[{$ifNull:['$activationExpires',null]},null]}]}]},1,0]}}}}
+  ])
   ]);
+  const contacts=new Map(companies.map(c=>[c.tenantId,c.contactEmail]));
+  const owners=new Map(admins.filter(u=>contacts.get(u.tenantId)===u.email).map(u=>[u.tenantId,u]));
   const byTenant=new Map(counts.map(c=>[c._id,c]));
   res.json(companies.map(c=>{
     const {total,disabled,setup}=byTenant.get(c.tenantId) || {total:0,disabled:0,setup:0};

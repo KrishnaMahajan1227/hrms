@@ -48,14 +48,14 @@ function Queue() {
   const { user } = useContext(AuthContext);
   const active = useRef(null);
   const [loadError, setLoadError] = useState("");
-  const load=useCallback(async () => {
+  const load=useCallback(async (fresh=false) => {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
     try {
       const queue = await loadApprovals(
-        async (path) => (await axios.get(api + path, { signal })).data,
+        async (path) => (await axios.get(api + path, { signal, fresh })).data,
         user,
       );
       if (signal.aborted) return;
@@ -232,7 +232,7 @@ function Queue() {
           <button
             aria-label="Refresh requests"
             title="Refresh requests"
-            onClick={() => load()}
+            onClick={() => load(true)}
             disabled={busy}
           >
             <RefreshCw size={16} />
@@ -240,7 +240,7 @@ function Queue() {
         </div>
         {loadError && (
           <div role="alert" className="alert alert-danger m-3">
-            {loadError} <button onClick={load}>Retry</button>
+            {loadError} <button onClick={()=>load(true)}>Retry</button>
           </div>
         )}
         {error && (

@@ -24,10 +24,9 @@ router.get('/profiles', staff, (_req, res) => res.json(Object.entries(assignment
 
 router.get('/optional-holidays', async (req, res) => {
   const { tenantId, employeeId } = req.user;
-  const employee = await Employee.findOne({ _id: employeeId, tenantId });
-  if (!employee) return res.json([]);
+  if (!employeeId) return res.json([]);
   res.json(await Holiday.find({ tenantId, isOptional: true, date: { $gte: dayStart() },
-    location: { $in: ['', null, employee.location] } }).select('name date location').sort({ date: 1 }));
+    location: { $in: ['', null, req.user.location] } }).select('name date location').sort({ date: 1 }));
 });
 
 router.get('/overview', async (req, res) => {
@@ -67,11 +66,11 @@ router.get('/notifications',async(req,res)=>{
  const taskFilter={tenantId:u.tenantId,assigneeId:u.employeeId,archived:false,status:{$ne:'Completed'}};
  const monday=dayStart(now);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
  const [tasks,sheet,punch,leaveNotes,review,unread]=await Promise.all([
-  u.employeeId?require('../models/ProjectTask').find(taskFilter).populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],
+  u.employeeId?require('../models/ProjectTask').find(taskFilter).select('title projectId dueDate').populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],
   u.employeeId?require('../models/Timesheet').findOne({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday}).select('status').lean():null,
-  u.employeeId?Attendance.findOne({tenantId:u.tenantId,employeeId:u.employeeId,clockOut:null,clockIn:{$exists:true,$ne:null,$gte:new Date(+now-86400000)}}).lean():null,
-  require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).sort({createdAt:-1}).limit(30).lean(),
-  u.role==='Employee'?0:require('../models/Timesheet').countDocuments({tenantId:u.tenantId,status:'Pending',$and:[await managerScope(u),{employeeId:{$ne:u.employeeId}}]}),
+  u.employeeId?Attendance.findOne({tenantId:u.tenantId,employeeId:u.employeeId,clockOut:null,clockIn:{$exists:true,$ne:null,$gte:new Date(+now-86400000)}}).select('_id').lean():null,
+  require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).select('message').sort({createdAt:-1}).limit(30).lean(),
+  u.role==='Employee'?0:managerScope(u).then(scope=>require('../models/Timesheet').countDocuments({tenantId:u.tenantId,status:'Pending',$and:[scope,{employeeId:{$ne:u.employeeId}}]})),
   Bulletin.find({...notices.activeFor(u,now),readBy:{$ne:u._id}}).select('title body kind').sort({publishAt:-1}).limit(100).lean()
  ]);
  const items=tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({id:'task-'+t._id,title:t.title,detail:t.projectId.name+' · '+(t.dueDate<start?'Overdue':t.dueDate<=end?'Due soon':'Assigned work')+' · '+(t.dueDate?.toISOString().slice(0,10)||'No deadline'),to:'/projects?project='+t.projectId._id+'&task='+t._id,urgent:t.dueDate<start}));

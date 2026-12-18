@@ -16,4 +16,7 @@ const leaveSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+leaveSchema.index({ tenantId:1, employeeId:1, createdAt:-1 });
+leaveSchema.index({ tenantId:1, status:1, createdAt:1 });
+leaveSchema.index({ tenantId:1, createdAt:-1 });
 module.exports = mongoose.model('Leave', leaveSchema);
