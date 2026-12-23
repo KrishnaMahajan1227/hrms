@@ -8,7 +8,7 @@
     "dev": "nodemon server.js",
     "setup:superadmin": "node scripts/setup-superadmin.js",
     "provision:admin": "node scripts/provision-admin.js",
-    "test": "node --test tests/approval-queue.test.js tests/placement-sidebar.test.js tests/project-rules.test.js tests/reporting-rules.test.js tests/workflows.test.js tests/attendance-schedule.test.js tests/runtime-database.test.js tests/read-cache.test.js",
+    "test": "node --test tests/approval-queue.test.js tests/placement-sidebar.test.js tests/project-rules.test.js tests/reporting-rules.test.js tests/workflows.test.js tests/attendance-schedule.test.js tests/runtime-database.test.js tests/read-cache.test.js tests/megvica.test.js",
     "start:production": "node -e \"process.env.NODE_ENV='production'; require('./server').startLocal()\"",
     "configure": "node scripts/configure.js",
     "check:running": "node scripts/check-running.js"

@@ -12,6 +12,8 @@ const {statuses,priorities,same,canManage,canWork,weekOf,upsertTaskEntry}=requir
 const Id=mongoose.Types.ObjectId;
 router.use(authMiddleware,roleMiddleware(['Admin','HR','Manager','Employee']));
 const leaders=roleMiddleware(['Admin','Manager']);
+const megvica=require('../imports/megvica');
+megvica.attach(router,leaders);
 const text=(v,n,required=false)=>{if(typeof v!=='string'||v.length>n||(required&&!v.trim()))fail(400,'Enter valid text');return v.trim();};
 const date=v=>{if(typeof v!=='string'||!v.match(/^\d{4}-\d{2}-\d{2}$/))fail(400,'Choose valid dates');weekOf(v);return new Date(v+'T12:00:00Z');};
 const validId=v=>{if(!mongoose.isValidObjectId(v))fail(400,'Invalid record');return v;};
@@ -56,7 +58,7 @@ router.get('/', async (req,res)=>{
   const projects = await Project.find(filter)
     .populate({path:'ownerUserId',select:'name',match:base})
     .populate({path:'memberIds',select:'name department designation',match:base})
-    .sort({archived:1,updatedAt:-1}).lean();
+    .sort({archived:1,updatedAt:-1,_id:-1}).lean();
 
   // Restrict the database read itself to owned projects and assigned tasks.
   const ids = projects.map(p=>p._id);
@@ -88,6 +90,7 @@ router.get('/', async (req,res)=>{
     byProject.set(key,stats);
   }
   res.json({
+    canImportMegvica:megvica.eligible(u),
     projects:projects.map(p=>{
       const s = byProject.get(String(p._id));
       return {...p,canManage:canManage(u,{...p,ownerUserId:p.ownerUserId?._id}),
@@ -101,8 +104,8 @@ router.get('/', async (req,res)=>{
 });
 router.get('/my-tasks',async(req,res)=>{
  const u=req.user;if(!u.employeeId)return res.json([]);
- const tasks=await Task.find({tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).select('title projectId startDate dueDate status').populate({path:'projectId',select:'name archived',match:{tenantId:u.tenantId}}).sort({dueDate:1}).lean();
- res.json(tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({_id:t._id,title:t.title,projectId:t.projectId._id,project:t.projectId.name,startDate:t.startDate,dueDate:t.dueDate,status:t.status})));
+ const tasks=await Task.find({tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).select('title projectId startDate dueDate status historyOnly plannedDates description').populate({path:'projectId',select:'name archived',match:{tenantId:u.tenantId}}).sort({dueDate:1}).lean();
+ res.json(tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({_id:t._id,title:t.title,projectId:t.projectId._id,project:t.projectId.name,startDate:t.startDate,dueDate:t.dueDate,status:t.status,historyOnly:t.historyOnly,plannedDates:t.plannedDates,plan:t.plannedDates?.length?t.description:undefined})));
 });
 router.post('/',leaders,async(req,res)=>{
  const u=req.user,fields=await projectInput(u,req.body);
@@ -136,11 +139,18 @@ router.post('/:id/tasks',leaders,async(req,res)=>{
 });
 router.put('/tasks/:id',leaders,async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canManage(u,project)||project.archived||task.archived)fail(403,'Task is not editable');
- const previous=task.assigneeId;Object.assign(task,await taskInput(u,req.body,project,task));await task.save();await audit(u,'updated project task',{taskId:task._id,previousAssignee:previous,assigneeId:task.assigneeId});res.json(task);
+ const previous=task.assigneeId, fields=await taskInput(u,req.body,project,task);
+ if (+fields.startDate!==+task.startDate || +fields.dueDate!==+task.dueDate) {
+  // A rescheduled task follows the manager's dates instead of the import calendar.
+  task.plannedDates=undefined;
+  task.historyOnly=undefined;
+ }
+ Object.assign(task,fields);await task.save();await audit(u,'updated project task',{taskId:task._id,previousAssignee:previous,assigneeId:task.assigneeId});res.json(task);
 });
 router.patch('/tasks/:id/status',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(project.archived||task.archived)fail(409,'Archived work cannot be changed');
  const status=pick(req.body.status,statuses),previous=task.status;
+ if (task.historyOnly && status!=='In Review') task.historyOnly=undefined;
  task.status=status;task.progress=status==='Completed'?100:status==='To Do'?0:Math.min(99,num(req.body.progress??(task.progress===100?0:task.progress),0,100));
  await task.save();await audit(u,'updated task progress',{taskId:task._id,from:previous,to:status,progress:task.progress});res.json(task);
 });
@@ -157,6 +167,8 @@ router.get('/tasks/:id/history',async(req,res)=>{
 router.put('/tasks/:id/worklog',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canWork(u,task)||project.archived||task.archived)fail(403,'Only the assigned employee can log work');
  const {weekStart,day}=weekOf(req.body.date);
+ if ((task.historyOnly||task.plannedDates?.length) && (req.body.date<task.startDate.toISOString().slice(0,10)||req.body.date>task.dueDate.toISOString().slice(0,10)))
+   fail(400,'Choose a work date inside this assignment.');
  const now=new Date(),localToday=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
  if(req.body.date>localToday)fail(400,'Cannot log future work');
  const entry={day,taskId:task._id,projectId:project._id,project:project.name,task:task.title,hours:num(req.body.hours,0,24),notes:text(req.body.notes||'',2000)};

@@ -223,8 +223,8 @@ function TimesheetWorkspace() {
         if (
           start > weekEnd ||
           end < week ||
-          task.status === 'Completed' ||
-          result.some((r) => r.taskId === task._id)
+          task.status === 'Completed' || task.historyOnly ||
+          (!task.plannedDates?.length && result.some((r) => r.taskId === task._id))
         )
           continue;
         const chosen =
@@ -233,19 +233,27 @@ function TimesheetWorkspace() {
             : start > week
               ? start
               : week;
-        const day = (new Date(chosen + 'T12:00:00').getDay() + 6) % 7;
-        const row = {
-          ...blank(day),
-          taskId: task._id,
-          projectId: task.projectId,
-          project: task.project,
-          task: task.title,
-        };
-        const replace = result.findIndex(
-          (r) => r.day === day && !r.taskId && !r.project && !r.task && !r.hours && !r.notes,
-        );
-        if (replace >= 0) result[replace] = row;
-        else if (result.length < 100) result.push(row);
+        // A dated plan is suggested only on its scheduled days through today.
+        // Empty suggestions stay out of the database and out of hour totals.
+        const dates = task.plannedDates?.length
+          ? task.plannedDates.filter(d => d >= week && d <= weekEnd && d <= now)
+          : [chosen];
+        for (const workDay of dates) {
+          const day = (new Date(workDay + 'T12:00:00').getDay() + 6) % 7;
+          if (result.some(r => r.day === day && r.taskId === task._id)) continue;
+          const row = {
+            ...blank(day),
+            taskId: task._id,
+            projectId: task.projectId,
+            project: task.project,
+            task: task.title,
+          };
+          const replace = result.findIndex(
+            (r) => r.day === day && !r.taskId && !r.project && !r.task && !r.hours && !r.notes,
+          );
+          if (replace >= 0) result[replace] = row;
+          else if (result.length < 100) result.push(row);
+        }
       }
       return result.sort((a, b) => a.day - b.day);
     });
@@ -529,9 +537,15 @@ function TimesheetWorkspace() {
               <p className="ts-feedback ts-error">Reviewer feedback · {sheet.rejectReason}</p>
             )}
             {taskError && <p className="ts-feedback ts-error">{taskError}</p>}
-            {tasks.length > 0 && !locked && (
+            {tasks.length > 0 && !locked && !entries.some(r => r.notes?.startsWith('Suggested • ')) && (
               <div className="ts-feedback">
                 Assigned tasks are pre-filled. Use the checklist icon to link an entry to a task.
+              </div>
+            )}
+            {!submitted && entries.some(r => r.notes?.startsWith('Suggested • ')) && (
+              <div className="ts-feedback">
+                Website notes are suggestions. Check the dates, edit the notes and enter verified hours.
+                Delete any entries that do not apply. Only submit after reviewing the entire week.
               </div>
             )}
             {submitted ? (
@@ -549,11 +563,14 @@ function TimesheetWorkspace() {
                 </div>
                 {entries.map((row, index) => {
                   if (chosenDay !== -1 && row.day !== chosenDay) return null;
+                  const assignment = row.taskId && tasks.find(t => t._id === row.taskId);
+                  const workDate = shift(week,row.day);
+                  const step = assignment?.plan?.split('\n').find(line => line.startsWith(workDate + ' '));
                   const first = entries[index - 1]?.day !== row.day;
                   const last = entries[index + 1]?.day !== row.day;
                   return (
                     <div
-                      className="ts-entry"
+                      className={'ts-entry' + (assignment?.historyOnly || assignment?.plannedDates?.length ? ' ts-planned' : '')}
                       key={row.day + '-' + index}
                       role="group"
                       aria-label={days[row.day] + ' entry'}
@@ -568,6 +585,7 @@ function TimesheetWorkspace() {
                           {field === 'task' && !locked && (row.taskId || pickTask === index) ? (
                             <select
                               aria-label={days[row.day] + ' assigned task'}
+                              title={row.task || 'Choose task'}
                               value={row.taskId || ''}
                               onChange={(e) => chooseTask(index, e.target.value)}
                             >
@@ -575,12 +593,23 @@ function TimesheetWorkspace() {
                               {row.taskId && !tasks.some((t) => t._id === row.taskId) && (
                                 <option value={row.taskId}>{row.task} (historical)</option>
                               )}
-                              {tasks.map((t) => (
+                              {tasks.filter(t => t._id === row.taskId || (!t.historyOnly && !t.plannedDates?.length)
+                                || (shift(week, row.day) >= t.startDate.slice(0,10) && shift(week, row.day) <= t.dueDate.slice(0,10))
+                              ).map((t) => (
                                 <option key={t._id} value={t._id}>
                                   {t.project} · {t.title}
                                 </option>
                               ))}
                             </select>
+                          ) : field === 'notes' && (assignment?.historyOnly || assignment?.plannedDates?.length) ? (
+                            <textarea
+                              aria-label={days[row.day] + ' Notes'}
+                              value={row.notes || ''}
+                              placeholder="Work notes"
+                              disabled={locked}
+                              rows={row.notes?.length > 34 ? 3 : 1}
+                              onChange={e=>update(entries.map((r,i)=>i===index?{...r,notes:e.target.value}:r))}
+                            />
                           ) : (
                             <input
                               type={field === 'hours' ? 'number' : 'text'}
@@ -663,6 +692,7 @@ function TimesheetWorkspace() {
                           )}
                         </div>
                       )}
+                      {step && <div className="ts-plan-step"><b>Plan</b> {step.slice(10).replace(/^[\s·]+/,'')}</div>}
                     </div>
                   );
                 })}

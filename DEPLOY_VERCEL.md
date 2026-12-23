@@ -1,3 +1,5 @@
+> **Megvica project setup** · Open [START-HERE.html](START-HERE.html) locally. After deploying both services, sign in as the designated company manager or administrator and open Projects & tasks → Megvica setup. Only the confirmed import adds projects.
+
 # HR Suite on Vercel
 
 For the current deployment, follow [PERFORMANCE.md](PERFORMANCE.md). Keep the same project, production branch and two services. Check [startup diagnostics](TROUBLESHOOT_VERCEL.md) if readiness fails.

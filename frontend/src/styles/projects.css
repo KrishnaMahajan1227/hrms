@@ -28,3 +28,17 @@
  .studio .pm-sidebar .project-filter {min-width:160px}
  .studio .pm-board {grid-template-columns:repeat(5,minmax(220px,1fr))}
 }
+
+.pm-task-description,.mv-brief p{white-space:pre-line;overflow-wrap:anywhere}
+.mv-setup .pm-form-body{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.mv-setup .pm-form-body h3{margin:16px 0 4px}
+.mv-setup details{border-top:1px solid var(--pm-line);padding:10px 0}
+.mv-setup details:first-of-type{margin-top:12px}
+.mv-setup summary{cursor:pointer;font-weight:600}
+.mv-setup summary small{display:block;color:var(--pm-muted);font-weight:400;margin-left:17px}
+.mv-setup .mv-confirm{display:flex;gap:10px;align-items:flex-start;padding:14px;border-radius:10px;background:#edf7f2;cursor:pointer}
+.mv-setup .mv-confirm input{flex:none;accent-color:#17715b;margin-top:4px}
+.mv-brief{margin-top:14px}
+.mv-setup .pm-alert{padding:10px;background:#fff4e2;color:#7f4617}
+.mv-setup .pm-form-body .pm-success{background:#e0f6e9;color:#155844;padding:10px}
+.mv-setup :is(header,footer){flex-shrink:0}

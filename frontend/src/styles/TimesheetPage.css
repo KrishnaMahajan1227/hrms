@@ -420,3 +420,29 @@ body .studio .ts-row-actions button:hover {
 .ts-submitted .ts-detail:last-child {
   border-bottom: none;
 }
+
+body .studio .ts-pro .ts-planned textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 41px;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  border: 1px solid #dedde9;
+  border-radius: 9px;
+  resize: vertical;
+  field-sizing: content;
+}
+.ts-plan-step {
+  grid-column: 2 / -1;
+  color: #454465;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ts-plan-step b {color: var(--action); margin-right: 6px}
+@media (max-width: 760px) {
+  .ts-planned .ts-project,.ts-planned .ts-task,.ts-plan-step {grid-column: 1 / -1}
+}

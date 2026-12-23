@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState, useRef } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { apiBase } from "../api";
@@ -6,6 +6,8 @@ import { AuthContext } from "../context/authContext";
 import useQuietRefresh from "../components/useQuietRefresh";
 import ProtectedRoute from "../components/ProtectedRoute";
 import "../styles/projects.css";
+import ProjectDialog from "../components/ProjectDialog";
+import MegvicaSetup from "../components/MegvicaSetup";
 
 const api = apiBase + "/api/projects";
 const states = ["To Do", "In Progress", "On Hold", "In Review", "Completed"];
@@ -37,24 +39,6 @@ const field = (label, children) => (
 );
 const err = (e) =>
   e.response?.data?.message || e.message || "Unable to complete request.";
-function ProjectDialog({ close, children }) {
-  const dialog = useRef(null);
-  useEffect(() => {
-    const node = dialog.current;
-    node.showModal();
-    return () => node.close();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className="project-dialog"
-      aria-labelledby="project-dialog-title"
-      onCancel={close}
-    >
-      {children}
-    </dialog>
-  );
-}
 function Workspace() {
   const { user } = useContext(AuthContext);
   const [params, setParams] = useSearchParams();
@@ -79,10 +63,13 @@ function Workspace() {
     const { data: d } = await axios.get(api, { signal });
     if (signal?.aborted) return;
     setData(d);
+    const currentDate = today();
+    const currentPlans = new Set(d.tasks.filter(t=>t.plannedDates?.includes(currentDate) && t.status!=="Completed" && !t.archived).map(t=>t.projectId));
     setActive((a) =>
       d.projects.some((p) => p._id === a)
         ? a
-        : d.projects.find((p) => !p.archived)?._id || d.projects[0]?._id || "",
+        : d.projects.find((p) => !p.archived && currentPlans.has(p._id))?._id ||
+          d.projects.find((p) => !p.archived)?._id || d.projects[0]?._id || "",
     );
     setLoaded(true);
   }
@@ -143,7 +130,7 @@ function Workspace() {
   const myWork = data.tasks.filter(
     (t) =>
       id(t.assigneeId) === user.employeeId &&
-      t.status !== "Completed" &&
+      !t.historyOnly && t.status !== "Completed" &&
       !t.archived &&
       data.projects.some((p) => p._id === t.projectId && !p.archived),
   );
@@ -162,7 +149,7 @@ function Workspace() {
   );
   const canManage = Boolean(project?.canManage && !project.archived);
   const canChange = (t) => canManage || id(t.assigneeId) === user.employeeId;
-  const overdue = (t) => t.status !== "Completed" && date(t.dueDate) < today();
+  const overdue = (t) => !t.historyOnly && t.status !== "Completed" && date(t.dueDate) < today();
   const update = (key, value) =>
     setForm((f) => ({ ...f, values: { ...f.values, [key]: value } }));
   async function act(fn, msg) {
@@ -275,9 +262,21 @@ function Workspace() {
           <p>Plan work, track progress and log hours in one place.</p>
         </div>
         {leader && (
-          <button className="pm-primary" onClick={() => projectEdit()}>
-            + New project
-          </button>
+          <div className="pm-actions">
+            {data.canImportMegvica && <MegvicaSetup disabled={busy || !!form}
+              onApplied={async (crmId) => {
+                setActive(crmId);
+                setDetail("");
+                setMine(false);
+                setQuery("");
+                filterProjects("");
+                await refresh();
+              }}
+            />}
+            <button className="pm-primary" onClick={() => projectEdit()}>
+              + New project
+            </button>
+          </div>
         )}
       </header>
       {error && (
@@ -825,7 +824,7 @@ function Workspace() {
                 </p>
               )}
               {message && <p className="pm-success">{message}</p>}
-              <p>{selected.description}</p>
+              <p className="pm-task-description">{selected.description}</p>
               <div className="pm-task-meta">
                 <span>{selected.assigneeId?.name}</span>
                 <span>Due {date(selected.dueDate)}</span>
@@ -913,8 +912,12 @@ function Workspace() {
                         <input
                           name="date"
                           type="date"
-                          defaultValue={today()}
-                          max={today()}
+                          key={selected._id}
+                          defaultValue={selected.historyOnly || selected.plannedDates?.length
+                            ? (today() > date(selected.dueDate) ? date(selected.dueDate) : today() < date(selected.startDate) ? "" : today())
+                            : today()}
+                          min={selected.historyOnly || selected.plannedDates?.length ? date(selected.startDate) : undefined}
+                          max={(selected.historyOnly || selected.plannedDates?.length) && today()>date(selected.dueDate) ? date(selected.dueDate) : today()}
                           required
                         />,
                       )}

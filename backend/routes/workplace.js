@@ -46,7 +46,7 @@ router.get('/overview', async (req, res) => {
       role === 'HR' ? 'Pending' : { $in: ['Pending','HR_Approved'] } }) : 0,
     employeeId ? Sheet.findOne({ tenantId, employeeId, weekStart: monday }).select('status') : null,
     pendingServiceActions(req.user),
-    employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status dueDate').sort({dueDate:1}).limit(5).lean():[],
+    employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status dueDate').sort({dueDate:1}).limit(5).lean():[],
   ]);
   res.json({ updates, requests, sheets, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), weekStatus: mine?.status || 'Not started' });
 });
@@ -63,7 +63,7 @@ router.get('/approvals',roleMiddleware(['Admin','HR','Manager']),async(req,res)=
 });
 router.get('/notifications',async(req,res)=>{
  const u=req.user,now=new Date(),start=dayStart(now),end=new Date(+start+7*86400000);
- const taskFilter={tenantId:u.tenantId,assigneeId:u.employeeId,archived:false,status:{$ne:'Completed'}};
+ const taskFilter={tenantId:u.tenantId,assigneeId:u.employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}};
  const monday=dayStart(now);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
  const [tasks,sheet,punch,leaveNotes,review,unread]=await Promise.all([
   u.employeeId?require('../models/ProjectTask').find(taskFilter).select('title projectId dueDate').populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],

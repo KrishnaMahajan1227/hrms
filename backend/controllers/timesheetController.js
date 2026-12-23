@@ -75,11 +75,26 @@ const upsertTimesheet = async (req, res) => {
     const previous = await Timesheet.findOne({tenantId,employeeId,weekStart:ws}).lean();
     if (previous && ['Approved','Pending'].includes(previous.status)) return res.status(409).json({message:'Submitted and approved weeks are locked'});
     if (req.body.revision !== undefined && String(req.body.revision || '') !== String(previous?.updatedAt?.toISOString() || '')) return res.status(409).json({message:'Timesheet changed elsewhere. Reload the week before saving.'});
+    // Resolve the distinct assignments once, including when a week repeats a task.
+    const ids = [...new Set(entries.map(e=>e.taskId).filter(Boolean))];
+    const linked = ids.length ? await Task.find({_id:{$in:ids},tenantId,assigneeId:employeeId,archived:false})
+      .select('title projectId startDate dueDate historyOnly plannedDates')
+      .populate({path:'projectId',select:'name archived',match:{tenantId}}).lean() : [];
+    const byId = new Map(linked.map(t=>[String(t._id),t]));
     const normalized = [];
     for(const entry of entries){
       if(!entry.taskId){normalized.push({...entry,taskId:undefined,projectId:undefined});continue;}
-      const task = await Task.findOne({_id:entry.taskId,tenantId,assigneeId:employeeId,archived:false}).populate('projectId','name archived').lean();
+      const task = byId.get(String(entry.taskId).toLowerCase());
       const old = previous?.entries.find(e=>same(e.taskId,entry.taskId)&&Number(e.day)===Number(entry.day));
+      if (task?.historyOnly || task?.plannedDates?.length) {
+        const workDate = new Date(ws);
+        workDate.setDate(workDate.getDate()+Number(entry.day));
+        const date = workDate.toLocaleDateString('en-CA');
+        if (!old && (date<task.startDate.toISOString().slice(0,10) || date>task.dueDate.toISOString().slice(0,10)))
+          return res.status(400).json({message:'Choose a task scheduled for this work date.'});
+        if (+entry.hours>0 && workDate>new Date())
+          return res.status(400).json({message:'Cannot log future work.'});
+      }
       if(!task || !task.projectId || task.projectId.archived){
         if(!old) return res.status(403).json({message:'Choose a task assigned to this employee'});
         // Historical rows remain editable only in an unlocked week, without altering identity.

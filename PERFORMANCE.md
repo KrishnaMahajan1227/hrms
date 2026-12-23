@@ -1,15 +1,17 @@
+> **Megvica project setup** · Open [START-HERE.html](START-HERE.html) locally. After deploying both services, sign in as the designated company manager or administrator and open Projects & tasks → Megvica setup. Only the confirmed import adds projects.
+
 # HR Suite performance update
 
-Patch `performance-1` keeps the existing two-service configuration, sign-in flows and MongoDB database. The frontend and backend must be released together because the updated screens use two additional read endpoints.
+Patch `megvica-projects-1` keeps the existing two-service configuration, sign-in flows and MongoDB database. The frontend and backend must be released together because the updated screens use two additional read endpoints.
 
 ## Deploy to your existing Vercel project
 
 1. Extract this archive and merge the contents at the existing repository root. Keep `.git`, private uploads, local environment files and the environment variables in Vercel. The root contains `vercel.json`, `backend/`, `frontend/` and `shared/`.
 2. Deploy both services together through the current project. No new environment variable, separate cache server or manual data migration is required. The first database connection can take longer while additional indexes are created.
-3. Open `/api/health` and check that `patch` is `performance-1`. Open `/api/ready` and confirm that `database` is `connected`. Refresh existing browser tabs once to load the updated bundle.
+3. Open `/api/health` and check that `patch` is `megvica-projects-1`. Open `/api/ready` and confirm that `database` is `connected`. Refresh existing browser tabs once to load the updated bundle.
 4. Check the Employee attendance calendar and switch between personal and team views with a manager account. Confirm that a saved change is visible after returning to the screen. Use a test account for any write checks.
 
-The live site and production database were left untouched. For rollback, restore the previous matching frontend and backend deployment. The added indexes and setup record can stay in the database.
+The live site and production database were left untouched. A code rollback restores the previous matching services. It does not undo a confirmed data import. The added indexes and setup record can stay in the database.
 
 ## What changed
 
@@ -21,7 +23,7 @@ The live site and production database were left untouched. For rollback, restore
 - Successful small JSON reads may be reused in memory for 8 seconds, or 20 seconds for holidays, organization data and placement options. A write invalidates reads. Account changes reset them. Payroll, authentication, platform requests and file downloads bypass this cache. No API results are added to browser storage. Changes made elsewhere can take until the next refresh to appear.
 - Hosted startup stores a setup signature in `hr_runtime_setup` only after the indexes and platform setup succeed. A matching setup can be reused on cold starts for 24 hours. Schema-index changes and changes to the presence of the initial platform password trigger setup again. After a partial database restore or manual index removal, set `HR_FORCE_SETUP=1` for a recovery deployment, check readiness, then remove it and redeploy. Leave it unset for normal operation.
 
-## Local verification
+## Earlier performance verification (performance-1)
 
 The frontend passed lint and a production build. All 58 automated tests passed using Node.js 22.20.0 and an isolated MongoDB 7.0 replica set. Chromium navigation checks covered Employee, Manager, HR, Admin and Superadmin accounts. The tests used synthetic data only.
 

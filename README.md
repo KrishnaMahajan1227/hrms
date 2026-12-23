@@ -1,8 +1,10 @@
+> **Megvica project setup** · Open [START-HERE.html](START-HERE.html) locally. After deploying both services, sign in as the designated company manager or administrator and open Projects & tasks → Megvica setup. Only the confirmed import adds projects.
+
 > **Existing Vercel deployment** — Start with [the update and verification guide](PERFORMANCE.md).
 
 # HR Suite
 
-**Patch performance-1** · React and Vite frontend · Express API · MongoDB
+**Patch megvica-projects-1** · React and Vite frontend · Express API · MongoDB
 
 The combined download contains both projects, their lockfiles, tests and the frontend source. Keep the `backend` and `frontend` folders beside each other.
 
