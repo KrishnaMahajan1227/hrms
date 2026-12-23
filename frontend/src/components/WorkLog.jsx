@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
 import { apiBase } from "../api";
@@ -106,8 +106,8 @@ export function BillingPanel({ projectId }) {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = () => axios.get(api + "/" + projectId + "/hours").then((r) => setRows(r.data)).catch((e) => setError(message(e)));
-  useEffect(() => { load(); }, [projectId]);
+  const load = useCallback(() => axios.get(api + "/" + projectId + "/hours").then((r) => setRows(r.data)).catch((e) => setError(message(e))), [projectId]);
+  useEffect(() => { load(); }, [load]);
   async function choose(r, value) {
     setBusy(true);
     setError("");

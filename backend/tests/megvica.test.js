@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {assignments,websiteDays,milestones} = require('../imports/megvicaPlan');
 
-test('Worklane V6 assignments and eight editable review prompts per intern',()=>{
+test('Worklane V7 assignments and eight historical website notes per intern',()=>{
   assert.deepEqual(assignments.map(a=>a.key+'/'+a.branch),[
-    'kartik/leads','sujal/projects','shravni/dashboard','pradnya/sales',
+    'sujal/leads','kartik/projects','shravni/dashboard','pradnya/sales',
     'rohan/followups','pranita/tasks','anjali/reports'
   ]);
   assert.deepEqual(websiteDays.map(d=>Number(d.slice(-2))),[12,14,15,16,17,18,21,22]);
@@ -84,7 +84,7 @@ test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONG
     await call('krishna',preview,null,409);
     await conflict.deleteOne();
   });
-  await t.test('preview has no writes, 21 weekly drafts, 56 prompts and 20 working days',async()=>{
+  await t.test('preview has no writes, 21 weekly sheets, 56 estimates and 20 working days',async()=>{
     const p=await call('krishna',preview);
     assert.deepEqual([p.rows,p.sheets,p.team.length,p.crmTasks,p.days.length,p.days[0],p.days.at(-1)],[56,21,7,28,20,'2026-12-23','2027-01-14']);
     assert.equal(JSON.stringify(p).includes('@'),false);
@@ -173,4 +173,110 @@ test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONG
     assert.equal(saved.totalHours,draft.totalHours);
     assert.equal(await Task.countDocuments(),35);
   });
+  await t.test('V6 to V7 only updates imported open tasks, in place, exactly once',async()=>{
+    // Restore three representative V6 tasks. Edit one and complete another after preview.
+    const oldPlan={assignments:[
+      {
+        "key": "kartik",
+        "rows": [
+          {
+            "title": "Frontend 1/4 · Lead intake, calls and follow-ups · Setup and first read",
+            "description": "Worklane V6 • pages 27–28 • feature/leads • Partner team: Pradnya and Rohan.\nUse fictional CRM records. Follow docs/API-Contract.md. Report the tested result and any blocker to Krishna.\nDATE0  ·  Start mock mode and sign in as two demo roles.\nDATE1  ·  Practise arrays and forms. Sketch the first screen.\nDATE2  ·  Build a practice list. Agree request fields and sample ID with your API partner.\nDATE3  ·  Search leads, open history by ID and compare manager and executive views.\nDATE4  ·  Compare a real GET with the UI, including an empty result."
+          },
+          null,
+          null,
+          {
+            "title": "Frontend 4/4 · Lead intake, calls and follow-ups · Testing and demo",
+            "description": "Worklane V6 • pages 27–28 • feature/leads • Partner team: Pradnya and Rohan.\nUse fictional CRM records. Follow docs/API-Contract.md. Report the tested result and any blocker to Krishna.\nDATE15  ·  Test all five roles, mobile, empty lists, invalid fields and repeated saves.\nDATE16  ·  Fix integration failures first and rerun each failed case with your partner.\nDATE17  ·  Buffer • resolve blockers or repeat the workflow from a clean test setup.\nDATE18  ·  Buffer • rebuild, rehearse and share remaining risks with Krishna.\nDATE19  ·  Demo an enquiry through assignment, call, follow-up, Won and a separate Lost with recall."
+          }
+        ]
+      },
+      {
+        "key": "sujal",
+        "rows": [
+          null,
+          null,
+          null,
+          {
+            "title": "Frontend 4/4 · Admin review, projects and tasks · Testing and demo",
+            "description": "Worklane V6 • pages 29–30 • feature/projects • Partner team: Pradnya, Pranita and Anjali.\nUse fictional CRM records. Follow docs/API-Contract.md. Report the tested result and any blocker to Krishna.\nDATE15  ·  Test all five roles, mobile, empty lists, invalid fields and repeated saves.\nDATE16  ·  Fix integration failures first and rerun each failed case with your partner.\nDATE17  ·  Buffer • resolve blockers or repeat the workflow from a clean test setup.\nDATE18  ·  Buffer • rebuild, rehearse and share remaining risks with Krishna.\nDATE19  ·  Demo a returned sale, a project plan, assigned work, a PM correction and valid closure."
+          }
+        ]
+      }
+    ],count:3,expected:1,
+      milestones:(a,dates)=>a.rows.map(r=>r && ({title:r.title,description:r.description.replace(/DATE(\d+)/g,(_,i)=>dates[+i])}))};
+    const log=await Audit.findOne({tenantId,action:'imported Megvica projects'});
+    const {crmId,websiteId,days}=log.details;
+    await Audit.updateOne({_id:log._id},{$unset:{'details.edition':1}});
+    const oldText='Worklane V6 • 3 frontend and 4 backend interns. Open each task for the dated plan. Update progress and record actual hours in My timesheet.';
+    await Project.updateOne({_id:crmId},{description:oldText});
+    for(const a of oldPlan.assignments){
+      const rows=await Task.find({tenantId,projectId:crmId,assigneeId:staff[a.key]._id}).sort('startDate');
+      const prior=oldPlan.milestones(a,days);
+      for(let k=0;k<prior.length;k++){
+        if (!prior[k]) continue;
+        const {title,description}=prior[k];
+        await Task.updateOne({_id:rows[k]._id},{title,description});
+      }
+    }
+    const task=await Task.findOne({projectId:crmId,assigneeId:staff.kartik.id}).sort('startDate');
+    const actor=users.kartik.id;
+    await Task.updateOne({_id:task._id},{progress:30,comments:[{authorId:actor,text:'Keep this note'}]});
+    const week=await Sheet.findOne({tenantId,employeeId:staff.kartik._id,weekStart:weekOf(days[0]).weekStart});
+    week.entries=week.entries.filter(row=>!row.taskId||String(row.taskId)!==String(task.id));
+    week.entries.push({taskId:task._id,task:task.title,projectId:crmId,project:'Worklane CRM',hours:2,billedHours:1,day:2,notes:'Earlier work'});
+    week.totalHours=week.entries.reduce((sum,e)=>sum+e.hours,0);
+    week.status='Approved'; await week.save();
+    const web=await Task.find({projectId:websiteId}).sort('_id').lean();
+    const sheets=await Sheet.find({tenantId}).sort('_id').lean();
+    const before=await call('krishna',preview);
+    assert.equal(before.updating,true);
+    assert.equal(before.updateCount,oldPlan.count);
+    await call('krishna',apply,confirm(before),409);
+    await call('meghna',apply,{...confirm(before),update:true},409);
+    const changed=await Task.findOne({projectId:crmId,assigneeId:staff.kartik.id}).sort('-startDate');
+    await Task.updateOne({_id:changed._id},{description:'Custom review agenda'});
+    await call('krishna',apply,{...confirm(before),update:true},409);
+    assert.equal((await Task.findById(task._id)).title,task.title);
+    const done=await Task.findOne({projectId:crmId,assigneeId:staff.sujal.id}).sort('-startDate');
+    await Task.updateOne({_id:done._id},{status:'Completed',progress:100});
+    const next=await call('krishna',preview);
+    assert.equal(next.updateCount,oldPlan.expected);
+    const update={...confirm(next),update:true};
+    const one=await call('krishna',apply,update);
+    const two=await call('krishna',apply,update);
+    assert.equal(one.edition,7);
+    assert.equal(two.crmId,one.crmId);
+    assert.equal((await call('krishna',preview)).applied,true);
+    assert.equal(await Audit.countDocuments({tenantId,action:'updated Worklane assignments'}),1);
+    const current=await Task.findById(task.id);
+    assert.match(current.description,/feature\/projects/);
+    assert.match(current.description,/Pradnya, Pranita and Anjali/);
+    assert.deepEqual([current.progress,current.comments[0].text,String(current.assigneeId)],[30,'Keep this note',staff.kartik.id]);
+    assert.equal((await Task.findById(changed.id)).description,'Custom review agenda');
+    assert.equal((await Task.findById(done.id)).title,done.title);
+    assert.equal(await Task.countDocuments({projectId:crmId}),28);
+    assert.deepEqual(await Task.find({projectId:websiteId}).sort('_id').lean(),web);
+    assert.deepEqual(await Sheet.find({tenantId}).sort('_id').lean(),sheets);
+    assert.equal((await Project.findById(crmId)).description.includes('Worklane V7'),true);
+  });
+});
+
+test('The seven daily plans cover all screens on both sides with reciprocal partners',()=>{
+  for(const track of ['Frontend','Backend']){
+    const coverage = new Set();
+    for(const a of assignments.filter(a=>a.track===track)){
+      for(const range of a.screens.split(', ')){
+        const [first,last=first] = range.split('–').map(Number);
+        for(let i=first;i<=last;i++) coverage.add(i);
+      }
+      for(const n of a.partnerIds) assert.ok(assignments.find(b=>b.number===n).partnerIds.includes(a.number));
+      assert.equal(a.dayPage,61+a.number);
+      assert.equal(new Set(a.days).size,20);
+      assert.equal(a.outcomes.length,4);
+      const phases=milestones(a,Array.from({length:20},(_,i)=>String(i+1)));
+      a.days.forEach((entry,i)=>assert.ok(phases[Math.floor(i/5)].description.includes('Day '+(i+1)+'  ·  '+entry)));
+    }
+    assert.deepEqual([...coverage].sort((a,b)=>a-b), Array.from({length:36},(_,i)=>i+1));
+  }
 });

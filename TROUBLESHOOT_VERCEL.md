@@ -1,4 +1,4 @@
-# HRMS Vercel database startup fix (megvica-projects-3)
+# HRMS Vercel database startup fix (megvica-worklane-7)
 
 ## Redeploy
 
@@ -9,7 +9,7 @@
 
 ## Check endpoints in the live browser
 
-- `/api/health`: returns HTTP 200 and `{"status":"running","release":"hr-suite-2026.12.17","patch":"megvica-projects-3"}` without needing MongoDB. A 404, HTML, or a function error suggests service routing, build or entrypoint trouble; inspect runtime logs.
+- `/api/health`: returns HTTP 200 and `{"status":"running","release":"hr-suite-2026.12.17","patch":"megvica-worklane-7"}` without needing MongoDB. A 404, HTML, or a function error suggests service routing, build or entrypoint trouble; inspect runtime logs.
 - `/api/ready` (also `/api`): HTTP 200 with `database: "connected"` means database initialization completed. HTTP 503 includes a safe diagnostic `code`. These endpoints never expose credentials or raw database errors.
 - `/login`: test sign-in only after readiness passes. The frontend now allows a longer cold start and differentiates errors instead of displaying the same generic message.
 

@@ -1,4 +1,10 @@
-# Update megvica-projects-3 (23 Dec 2026)
+# Update megvica-worklane-7 (23 Dec 2026)
+
+## Worklane V7
+
+See [START-HERE.html](START-HERE.html) for deployment and activation. Use the [team guide](Worklane-Interns.html) and [handbook](Worklane_CRM_Intern_Handbook_V7.pdf) for the 28 CRM tasks and 140 daily steps. Sujal owns feature/leads and Kartik owns feature/projects. Reconcile earlier work before changing branches. Back up the database before confirming an update.
+
+## HR Suite features
 
 - **Holidays:** no holiday is added automatically. Admin/HR open Holiday calendar → Indian calendar and mark each date Full, Optional or Not a holiday, per location. Official festival dates are included for 2026 and 2027; other years show fixed dates and Good Friday. Add later years in `backend/data/indiaHolidays.js`.
 - **Projects:** the owning manager can edit details, status, client, dates (optionally moving open tasks), team and project manager, and can use the Timeline view. A Manager with the "Delivery manager" access profile (set in Employees) manages every company project.
@@ -11,9 +17,7 @@ Deploy backend and frontend together. No database script is needed.
 - **What follows it:** new leave requests, automatic absence marking, the attendance calendar, payroll working days and the Megvica CRM schedule.
 - **After updating:** rebuild any open payroll cycle. A rebuild counts Saturdays for the whole month, so check Saturday attendance first. Approved leave and closed payroll are not recalculated.
 - **Delete:** Admins (any project) and managers (their own projects) can delete projects and tasks. Hours already recorded stay in timesheets.
-- **Already imported the Megvica plan?** Its dates do not move on their own. Delete both imported projects and run Megvica setup again, or edit task dates. Deleting discards task progress and comments.
-
-> **Megvica project setup** · Open [START-HERE.html](START-HERE.html) locally. After deploying both services, sign in as the designated company manager or administrator and open Projects & tasks → Megvica setup. Only the confirmed import adds projects.
+- **Existing Worklane import** · Use Projects & tasks → Megvica setup → Update assignments. Keep both projects. Check all exceptions individually. Saved hours, dates, IDs and progress are preserved. Only the initial setup creates the website history with estimated hours.
 
 > For an existing Vercel deployment, follow [PERFORMANCE.md](PERFORMANCE.md). This source package does not contain a prebuilt dist or live environment files.
 
@@ -57,6 +61,6 @@ Run `node start.cjs --install` from the project root. Then run `npm run dev` in 
 
 ## Verification
 
-Automated checks used isolated data on a local MongoDB replica set and Chromium. The suite exercises company isolation, login, profile setup, reporting relationships, leave, attendance, payroll, reviews, assignments and timesheet approval. Browser checks used test accounts in all five main roles at 1440, 1024 and 375 pixel widths. These checks do not cover every possible production record, browser or third-party service.
+The V7 release passed frontend lint, a production build and 86 automated tests on Node.js 22.20.0 with an isolated MongoDB 7.0 replica set. Chromium checks covered first setup, upgrading 28 existing V6 tasks, and opening the correct first assignment under all seven test accounts across desktop and mobile widths. All 140 steps and all 28 phase goals were checked against the handbook. The test data was fictional. Production accounts, deployment settings and live data were outside these checks.
 
-Run `npm run lint` and `npm run build` in frontend. Run `npm test` in backend with TEST_MONGO_URI pointing to a dedicated test replica set. The integration tests create and remove a temporary database. Without TEST_MONGO_URI the database suite is skipped. Never point the test runner at your production system.
+To repeat the checks, run `npm run lint` and `npm run build` in frontend. In backend, set TEST_MONGO_URI to a dedicated test replica set and run `node --test`. The integration tests create and remove temporary databases. Without TEST_MONGO_URI the database tests are skipped. Keep the test runner away from production.

@@ -79,7 +79,7 @@ const upsertTimesheet = async (req, res) => {
     // Resolve the distinct assignments once, including when a week repeats a task.
     const ids = [...new Set(entries.map(e=>e.taskId).filter(Boolean))];
     const linked = ids.length ? await Task.find({_id:{$in:ids},tenantId,assigneeId:employeeId,archived:false})
-      .select('title projectId startDate dueDate historyOnly plannedDates')
+      .select('title projectId startDate dueDate historyOnly plannedDates description')
       .populate({path:'projectId',select:'name archived',match:{tenantId}}).lean() : [];
     const byId = new Map(linked.map(t=>[String(t._id),t]));
     const normalized = [];
@@ -100,7 +100,12 @@ const upsertTimesheet = async (req, res) => {
         if(!old) return res.status(403).json({message:'Choose a task assigned to this employee'});
         // Historical rows remain editable only in an unlocked week, without altering identity.
         normalized.push({...entry,project:old.project,task:old.task,projectId:old.projectId,taskId:old.taskId});
-      }else normalized.push({...entry,taskId:task._id,projectId:task.projectId._id,project:task.projectId.name,task:task.title});
+      }else {
+        // Keep the original label and billing mark on saved V6 hours after a phase changes scope.
+        const historical=old?.hours>0 && same(old.projectId,task.projectId._id) &&
+          task.description?.startsWith('Worklane V7 • ') && old.task && old.task!==task.title;
+        normalized.push({...entry,taskId:task._id,projectId:task.projectId._id,project:task.projectId.name,task:historical?old.task:task.title});
+      }
     }
     const totalHours = validateEntries(normalized);
     // Only a manager or admin decides billing. Keep their mark while the hours are unchanged.

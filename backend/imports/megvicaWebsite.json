@@ -1,0 +1,100 @@
+{
+  "kartik": {
+    "previous": "FAQ, contact and content",
+    "notes": [
+      "Home • FAQ section",
+      "Home • Contact Us section",
+      "Let’s Talk page",
+      "Case studies • write the last three pages",
+      "Case studies • edit the last three pages",
+      "Industries • draft copy for nine pages",
+      "Industries • write and arrange nine page narratives",
+      "Industries • check content across all nine pages"
+    ],
+    "hoursIndex": 0
+  },
+  "sujal": {
+    "previous": "Shared layouts, About and page content",
+    "notes": [
+      "Home • Client Perspective",
+      "Company • About page",
+      "Services • Product Design",
+      "Common pages • shared HTML structure",
+      "Common pages • shared CSS",
+      "About landing page • update content",
+      "Industries landing page • update content",
+      "Services landing page • update content"
+    ],
+    "hoursIndex": 1
+  },
+  "shravni": {
+    "previous": "Business Relevance and service categories",
+    "notes": [
+      "Home • Business Relevance",
+      "Services main page • structure",
+      "Services main page • category links",
+      "Technology & Engineering",
+      "Design and Digital Experience",
+      "People & Consulting",
+      "Digital Growth",
+      "Services main page • check links to all four categories"
+    ],
+    "hoursIndex": 2
+  },
+  "pradnya": {
+    "previous": "Navigation, discovery and design services",
+    "notes": [
+      "Home • Service Discovery",
+      "Shared header and footer",
+      "Home • Insights section",
+      "Company • Why Partner",
+      "Services • Custom Software",
+      "Services • Website Design and Design System",
+      "Services • UI/UX Design",
+      "Services • Brand Identity and Creative Solutions"
+    ],
+    "hoursIndex": 3
+  },
+  "rohan": {
+    "previous": "Selected Work, industry pages and case studies",
+    "notes": [
+      "Home • Selected Work",
+      "Industries • shared HTML, CSS and JS structure for nine pages",
+      "Industries • Retail & E-commerce and Healthcare",
+      "Industries • Manufacturing and Finance",
+      "Industries • Education and Real Estate",
+      "Industries • build and check all nine pages",
+      "Our Work page",
+      "Case study detail pages • HTML, CSS and JS structure"
+    ],
+    "hoursIndex": 4
+  },
+  "pranita": {
+    "previous": "Hero, industry landing and technology services",
+    "notes": [
+      "Home • banner and hero",
+      "Home • Practical Perspective",
+      "Industries landing page",
+      "Services • ERP and CRM",
+      "Services • Web Development",
+      "Services • Mobile Apps and E-commerce",
+      "Services • Automation and Integration",
+      "Insights landing page"
+    ],
+    "hoursIndex": 5
+  },
+  "anjali": {
+    "previous": "Company, HR and marketing services",
+    "notes": [
+      "Home • Considered Process",
+      "Home • Technology Ecosystem",
+      "Company • Vision, Mission and Leadership",
+      "Services • HR Consulting and SEO",
+      "Services • HRMS and Employee Workflows",
+      "Services • Social and Content",
+      "Services • Paid Campaigns and Advertising Creative",
+      "Services • Analytics"
+    ],
+    "hoursIndex": 6
+  }
+}
