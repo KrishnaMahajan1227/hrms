@@ -39,7 +39,7 @@ router.post('/bulk-approve',authMiddleware,roleMiddleware(['Admin','HR','Manager
   const keys=eligible.map(x=>x._id);
   if(keys.length!==new Set(ids.map(String)).size)fail(409,'Some selected sheets are no longer eligible. Refresh and try again.');
   await Sheet.updateMany({_id:{$in:keys},tenantId:u.tenantId,status:'Pending'},{$set:{status:'Approved',approverId:u._id,rejectReason:''}},{session});
-  await Audit.create(keys.map(id=>({tenantId:u.tenantId,userId:u._id,action:'updated timesheet status',details:{timesheetId:id,to:'Approved'}})),{session});
+  await Audit.create(keys.map(id=>({tenantId:u.tenantId,userId:u._id,action:'updated timesheet status',details:{timesheetId:id,to:'Approved'}})),{session,ordered:true});
   return keys;
  });res.json({approved});
 });
