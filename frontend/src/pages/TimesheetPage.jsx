@@ -1,7 +1,6 @@
 import {
   Plus,
   Trash2,
-  ListChecks,
   ChevronLeft,
   ChevronRight,
   CalendarDays,
@@ -91,7 +90,6 @@ function TimesheetWorkspace() {
   const history = useRef(new Map());
   const [week, setWeek] = useState(() => monday(localDate(new Date())));
   const [chosenDay, pickDay] = useState(-1);
-  const [pickTask, setPickTask] = useState(null);
   const [taskError, warn] = useState('');
   const [stage, filterStage] = useState('');
   const [rows, setRows] = useState([]);
@@ -136,7 +134,6 @@ function TimesheetWorkspace() {
     const request = new AbortController();
     const cached = history.current.get(cacheKey);
     setLoading(true);
-    setPickTask(null);
     filterStage('');
     pickDay(-1);
     setLoaded(Boolean(cached));
@@ -208,7 +205,7 @@ function TimesheetWorkspace() {
           setError(e.response?.data?.message || 'Could not check for timesheet updates.');
       }
     },
-    loaded && !loading && !dirty && !saving && !rejectId && !selected.length && pickTask === null,
+    loaded && !loading && !dirty && !saving && !rejectId && !selected.length,
   );
   const sheet = mine ? rows[0] : null;
   const status = sheet?.status || 'Draft';
@@ -323,6 +320,10 @@ function TimesheetWorkspace() {
       setError('Each day must total between 0 and 24 hours.');
       return;
     }
+    if (user.role === 'Employee' && data.some((row) => row.hours > 0 && !row.taskId && !row.task)) {
+      setError('Choose a project and task for every row with hours.');
+      return;
+    }
     if (nextStatus === 'Pending' && total <= 0) {
       setError('Enter hours before submitting this week.');
       return;
@@ -340,7 +341,6 @@ function TimesheetWorkspace() {
       history.current.set(cacheKey, [result]);
       setRows([result]);
       setEntries(weekEntries(result.entries));
-      setPickTask(null);
       setDirty(false);
       setMessage(nextStatus === 'Draft' ? 'Draft saved.' : 'Week submitted for review.');
     } catch (e) {
@@ -402,8 +402,26 @@ function TimesheetWorkspace() {
   const eligible = reviewRows.filter(
     (r) => r.status === 'Pending' && r.employeeId?._id !== user.employeeId,
   );
+  // Employees pick from what their Manager or TL assigned. Others keep free text if they have no tasks.
+  const useLists = user.role === 'Employee' || tasks.length > 0;
+  const openTasks = (row) => {
+    const date = shift(week, row.day);
+    return tasks.filter(
+      (t) =>
+        t.status !== 'Completed' &&
+        (!(t.historyOnly || t.plannedDates?.length) ||
+          (date >= t.startDate.slice(0, 10) && date <= t.dueDate.slice(0, 10))),
+    );
+  };
+  const chooseProject = (index, id) => {
+    const project = tasks.find((t) => t.projectId === id)?.project || '';
+    update(
+      entries.map((row, i) =>
+        i === index ? { ...row, projectId: id || undefined, project, taskId: undefined, task: '' } : row,
+      ),
+    );
+  };
   const chooseTask = (index, id) => {
-    setPickTask(null);
     const task = tasks.find((t) => t._id === id);
     update(
       entries.map((r, i) =>
@@ -411,8 +429,8 @@ function TimesheetWorkspace() {
           ? {
               ...r,
               taskId: task?._id || undefined,
-              projectId: task?.projectId || undefined,
-              project: task?.project || '',
+              projectId: task?.projectId || r.projectId,
+              project: task?.project || r.project,
               task: task?.title || '',
             }
           : r,
@@ -543,7 +561,7 @@ function TimesheetWorkspace() {
             {taskError && <p className="ts-feedback ts-error">{taskError}</p>}
             {tasks.length > 0 && !locked && !entries.some(r => r.notes?.startsWith('Suggested • ')) && (
               <div className="ts-feedback">
-                Assigned tasks are pre-filled. Use the checklist icon to link an entry to a task.
+                Choose the project and task assigned by your Manager or TL.
               </div>
             )}
             {!submitted && entries.some(r => r.notes?.startsWith('Suggested • ')) && (
@@ -586,24 +604,36 @@ function TimesheetWorkspace() {
                       {fields.map((field) => (
                         <label key={field} className={'ts-field ts-' + field}>
                           <span>{labels[field]}</span>
-                          {field === 'task' && !locked && (row.taskId || pickTask === index) ? (
+                          {field === 'project' && !locked && useLists ? (
+                            <select
+                              aria-label={days[row.day] + ' project'}
+                              value={row.projectId || ''}
+                              onChange={(e) => chooseProject(index, e.target.value)}
+                            >
+                              <option value="">{row.projectId ? 'Select project' : row.project || 'Select project'}</option>
+                              {row.projectId && !openTasks(row).some((t) => t.projectId === row.projectId) && (
+                                <option value={row.projectId}>{row.project}</option>
+                              )}
+                              {[...new Map(openTasks(row).map((t) => [t.projectId, t.project]))].map(([value, name]) => (
+                                <option key={value} value={value}>{name}</option>
+                              ))}
+                            </select>
+                          ) : field === 'task' && !locked && useLists ? (
                             <select
                               aria-label={days[row.day] + ' assigned task'}
                               title={row.task || 'Choose task'}
                               value={row.taskId || ''}
                               onChange={(e) => chooseTask(index, e.target.value)}
                             >
-                              <option value="">Other work (manual)</option>
-                              {row.taskId && !tasks.some((t) => t._id === row.taskId) && (
-                                <option value={row.taskId}>{row.task} (historical)</option>
+                              <option value="">{row.taskId ? 'Select task' : row.task || 'Select task'}</option>
+                              {row.taskId && !openTasks(row).some((t) => t._id === row.taskId) && (
+                                <option value={row.taskId}>{row.task}</option>
                               )}
-                              {tasks.filter(t => t._id === row.taskId || (!t.historyOnly && !t.plannedDates?.length)
-                                || (shift(week, row.day) >= t.startDate.slice(0,10) && shift(week, row.day) <= t.dueDate.slice(0,10))
-                              ).map((t) => (
-                                <option key={t._id} value={t._id}>
-                                  {t.project} · {t.title}
-                                </option>
-                              ))}
+                              {openTasks(row)
+                                .filter((t) => !row.projectId || t.projectId === row.projectId)
+                                .map((t) => (
+                                  <option key={t._id} value={t._id}>{t.title}</option>
+                                ))}
                             </select>
                           ) : field === 'notes' && (assignment?.historyOnly || assignment?.plannedDates?.length) ? (
                             <textarea
@@ -645,23 +675,12 @@ function TimesheetWorkspace() {
                       ))}
                       {!locked && (
                         <div className="ts-row-actions">
-                          {tasks.length > 0 && !row.taskId && (
-                            <button
-                              title="Link assigned task"
-                              aria-label={'Link task for ' + days[row.day]}
-                              aria-pressed={pickTask === index}
-                              onClick={() => setPickTask(pickTask === index ? null : index)}
-                            >
-                              <ListChecks size={17} />
-                            </button>
-                          )}
                           {last && (
                             <button
                               aria-label={'Add entry for ' + days[row.day]}
                               title="Add entry"
                               disabled={entries.length >= 100}
                               onClick={() => {
-                                setPickTask(null);
                                 update([
                                   ...entries.slice(0, index + 1),
                                   blank(row.day),
@@ -683,7 +702,6 @@ function TimesheetWorkspace() {
                               aria-label={'Remove entry for ' + days[row.day]}
                               title="Clear or remove entry"
                               onClick={() => {
-                                setPickTask(null);
                                 update(
                                   first && last
                                     ? entries.map((r, i) => (i === index ? blank(row.day) : r))
