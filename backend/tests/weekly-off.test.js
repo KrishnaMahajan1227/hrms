@@ -105,14 +105,17 @@ test('company working week and project/task deletion', {skip:!process.env.TEST_M
   await t.test('task delete removes subtasks and empty rows but keeps recorded hours',async()=>{
     const child=await call('krishna','POST','/projects/'+web._id+'/tasks',{title:'Child',assigneeId:staff.kartik.id,
       startDate:'2026-12-14',dueDate:'2026-12-18',parentId:kartikTask._id},201);
+    const linkedHours=async()=>(await Sheet.find({'entries.taskId':kartikTask._id}).lean())
+      .flatMap(s=>s.entries.filter(e=>String(e.taskId)===kartikTask._id)).reduce((a,e)=>a+e.hours,0);
+    const recorded=await linkedHours();
     const out=await call('meghna','DELETE','/projects/tasks/'+kartikTask._id);
-    assert.deepEqual([out.tasks,out.loggedHours],[2,4]);
+    assert.deepEqual([out.tasks,out.loggedHours],[2,recorded]);
     assert.equal(await Task.countDocuments({_id:{$in:[kartikTask._id,child._id]}}),0);
-    const mine=await Sheet.find({'entries.taskId':kartikTask._id}).lean();
-    assert.deepEqual(mine.flatMap(s=>s.entries.filter(e=>String(e.taskId)===kartikTask._id).map(e=>e.hours)),[4]);
+    assert.equal(await linkedHours(),recorded);
     const kept=(await call('kartik','GET','/timesheets?weekStart=2026-12-14'))[0];
+    await Sheet.updateOne({_id:kept._id},{status:'Rejected'},{timestamps:false}); // returned weeks can be edited
     const saved=await call('kartik','POST','/timesheets/upsert',{weekStart:'2026-12-14',entries:kept.entries,status:'Draft'});
-    assert.equal(saved.totalHours,4);
+    assert.equal(saved.totalHours,kept.entries.reduce((a,e)=>a+e.hours,0));
   });
   await t.test('Admin can edit any project; a disabled member does not block editing',async()=>{
     await db.model('User').updateOne({_id:users.rohan._id},{disabled:true});
@@ -125,11 +128,13 @@ test('company working week and project/task deletion', {skip:!process.env.TEST_M
     await call('krishna','DELETE','/projects/'+crm._id);
     assert.equal(await Task.countDocuments({projectId:crm._id}),0);
     assert.equal((await preview('krishna')).applied,true);
+    const total=async()=>(await Sheet.find().lean()).flatMap(s=>s.entries).reduce((a,e)=>a+e.hours,0);
+    const before=await total();
     await call('meghna','DELETE','/projects/'+web._id);
     assert.equal(await Project.countDocuments(),0);
     assert.equal(await Task.countDocuments(),0);
     const left=await Sheet.find().lean();
-    assert.equal(left.flatMap(s=>s.entries).reduce((a,e)=>a+e.hours,0),4);
+    assert.equal(await total(),before);
     assert.ok(left.flatMap(s=>s.entries).every(e=>e.hours>0));
     assert.equal(await Audit.countDocuments({tenantId,action:'deleted project'}),2);
     const again=await preview('krishna');

@@ -53,8 +53,8 @@ export default function MegvicaSetup({onApplied, disabled}) {
             <strong>{plan.company} · Manager · {plan.owner}</strong>
             {plan.applied && <p className="pm-success" role="status">Imported on {new Date(plan.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST. This setup runs once. Existing work is preserved.</p>}
             <h3>Megvica Website Revamp · 12–22 Dec 2026</h3>
-            <p>{plan.websiteTasks} tasks in review · {plan.sheets} weekly drafts · {plan.rows} suggested entries · 0 hours</p>
-            <p>Only the scope is known. Check the suggested dates and notes with each intern before submitting hours. Existing weeks are skipped.</p>
+            <p>{plan.websiteTasks} completed tasks · {plan.sheets} weekly sheets · {plan.rows} daily entries with logged and billed hours</p>
+            <p>Hours are estimates entered after the work. Weeks before 21 Dec wait for manager approval. The 21 Dec week stays in draft so interns can add CRM time. Existing weeks with real entries are skipped.</p>
             <h3>Worklane CRM · 23 Dec 2026 – {shortDate(plan.days.at(-1))} 2027</h3>
             <p>{plan.crmTasks} tasks · 20 working days · 4 phases per intern. Each 40 h estimate is for planning only. Interns enter their own time.</p>
             <details><summary>Check planned dates</summary>
@@ -81,7 +81,7 @@ export default function MegvicaSetup({onApplied, disabled}) {
             </details>)}
             {!plan.applied && <label className="mv-confirm">
               <input type="checkbox" disabled={busy} checked={checked} onChange={e=>confirm(e.target.checked)}/>
-              <span>I checked the team and dates. Add two projects, 35 tasks and the drafts shown above. Keep all accounts, attendance and existing weeks unchanged.</span>
+              <span>I checked the team and dates. Add two projects, 35 tasks and the timesheets shown above. Keep all accounts, attendance and existing weeks unchanged.</span>
             </label>}
           </>}
         </div>

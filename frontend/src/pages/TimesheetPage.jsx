@@ -56,6 +56,10 @@ function weekEntries(saved = []) {
   });
 }
 const hoursLabel = (hours) => Number(Number(hours || 0).toFixed(2)) + ' h';
+const billedLabel = (rows = []) =>
+  rows.some((r) => r.billedHours != null)
+    ? ' · Billed ' + hoursLabel(rows.reduce((t, r) => t + Math.min(Number(r.billedHours || 0), Number(r.hours || 0)), 0))
+    : '';
 function LoggedEntries({ entries = [], chosenDay = -1 }) {
   const visible = entries.filter(
     (r) =>
@@ -70,7 +74,7 @@ function LoggedEntries({ entries = [], chosenDay = -1 }) {
     <div className="ts-detail" key={i}>
       <strong>{days[e.day]}</strong>
       <span>{[e.project, e.task, e.notes].filter(Boolean).join(' · ') || 'Hours logged'}</span>
-      <b>{hoursLabel(e.hours)}</b>
+      <b>{hoursLabel(e.hours) + billedLabel([e])}</b>
     </div>
   ));
 }
@@ -699,7 +703,7 @@ function TimesheetWorkspace() {
                 <footer className="ts-footer">
                   <strong>
                     <Clock3 size={16} /> {hoursLabel(total)}{' '}
-                    <small>{dirty ? ' · Unsaved changes' : ' · Week total'}</small>
+                    <small>{billedLabel(entries)}{dirty ? ' · Unsaved changes' : ' · Week total'}</small>
                   </strong>
                   <button disabled={locked} onClick={() => save('Draft')}>
                     Save draft
@@ -824,7 +828,7 @@ function TimesheetWorkspace() {
                     />
                   )}
                   <strong>{row.employeeId?.name || 'Employee'}</strong>
-                  <span>{hoursLabel(row.totalHours)}</span>
+                  <span>{hoursLabel(row.totalHours) + billedLabel(row.entries)}</span>
                   <Status value={row.status} />
                 </div>
                 <details>

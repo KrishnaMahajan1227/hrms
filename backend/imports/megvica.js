@@ -13,6 +13,7 @@ const Audit = require('../models/AuditLog');
 const {fail,dayStart} = require('../utils/workforce');
 const {weekOf,same} = require('../utils/projectRules');
 const {resolveWeeklyOffs} = require('../utils/weeklyOff');
+const {websiteHours} = require('./megvicaHours');
 const {start,website,crm,websiteDays,assignments,milestones} = require('./megvicaPlan');
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -89,7 +90,10 @@ async function plan(u,session) {
     .select('employeeId date').session(session).lean();
   // Skip entire existing weeks, even Draft or Rejected ones, without updating their revisions.
   const existing = await Sheet.find({...scope,weekStart:{$gte:weekOf(websiteDays[0]).weekStart,$lt:until}})
-    .select('employeeId weekStart status').session(session).lean();
+    .select('employeeId weekStart status totalHours entries.notes').session(session).lean();
+  // An untouched zero-hour draft from an earlier import is safe to refill.
+  const blank = s => s.status==='Draft' && !s.totalHours && s.entries.length && s.entries.every(e=>e.notes?.startsWith('Suggested • '));
+  const stale = existing.filter(blank);
   const preserved = [], skipped = [];
   let rows=0, sheets=0;
   const team = assignments.map((a,i)=>{
@@ -98,7 +102,7 @@ async function plan(u,session) {
     for (const [idx,date] of websiteDays.entries()) {
       const {weekStart,day} = weekOf(date);
       const monday = ymd(weekStart);
-      const saved = existing.find(s=>same(s.employeeId,employeeId)&&ymd(s.weekStart)===monday);
+      const saved = existing.find(s=>!blank(s)&&same(s.employeeId,employeeId)&&ymd(s.weekStart)===monday);
       if (saved) {
         const label=person.name+' • '+monday+' • '+saved.status;
         if (!preserved.includes(label)) preserved.push(label);
@@ -110,7 +114,7 @@ async function plan(u,session) {
         continue;
       }
       if (!weeks.has(monday)) weeks.set(monday,{weekStart,entries:[]});
-      weeks.get(monday).entries.push({day,hours:0,notes:'Suggested • '+a.notes[idx]});
+      weeks.get(monday).entries.push({day,...websiteHours(i,idx),notes:'Estimated • '+a.notes[idx]});
       prompts.push({date,note:a.notes[idx]});
       rows++;
     }
@@ -120,35 +124,38 @@ async function plan(u,session) {
   });
   const summary = {company,owner:manager.name,projects:2,websiteTasks:team.length,crmTasks:team.length*4,
     sheets,rows,preserved,skipped,expired,days,weeklyOffs};
-  const revision=digest(['dec-2026-v1',tenantId,u._id,manager._id,summary,team]);
+  const revision=digest(['dec-2026-v2',tenantId,u._id,manager._id,summary,team]);
   const view = {applied:false,revision,...summary,team:team.map(({name,track,branch,area,partner,previous,scope,prompts,tasks})=>
     ({name,track,branch,area,partner,previous,scope,prompts,tasks}))};
-  return {view,summary,team,memberIds,ownerUserId:manager._id};
+  return {view,summary,team,memberIds,stale:stale.map(s=>s._id),ownerUserId:manager._id};
 }
 
 async function apply(u,revision,session) {
   const tenantId = u.tenantId;
   const saved = await receipt(tenantId,session);
   if (saved) return saved;
-  const {view,summary,team,memberIds,ownerUserId} = await plan(u,session);
+  const {view,summary,team,memberIds,stale,ownerUserId} = await plan(u,session);
   if (!revision || view.revision!==revision) fail(409,'The team, calendar or timesheets changed. Preview again before importing.');
   const common = {tenantId,memberIds,ownerUserId};
-  const history = new Project({...common,name:website,startDate:noon(websiteDays[0]),dueDate:noon(websiteDays.at(-1)),
-    description:'Website assignments from 12–22 Dec 2026. Check the original scope and confirm actual work before closing tasks.'});
+  const history = new Project({...common,name:website,status:'Completed',startDate:noon(websiteDays[0]),dueDate:noon(websiteDays.at(-1)),
+    description:'Website work completed 12–22 Dec 2026. Daily hours are estimates entered after the work.'});
   const active = new Project({...common,name:crm,startDate:noon(start),dueDate:noon(summary.days.at(-1)),priority:'High',
     description:'Worklane V6 • 3 frontend and 4 backend interns. Open each task for the dated plan. Update progress and record actual hours in My timesheet.'});
   const tasks = [], drafts = [];
   for (const person of team) {
     const identity = {tenantId,createdBy:u._id,assigneeId:person.employeeId};
     const past = new Task({...identity,projectId:history._id,title:person.previous,historyOnly:true,
-      description:'Website scope for review. Daily notes are suggestions. Confirm dates and hours before submission.\n'+
+      description:'Website scope, completed. Daily hours are estimates entered after the work.\n'+
         person.scope.map(item=>'• '+item).join('\n'),
-      status:'In Review',startDate:history.startDate,dueDate:history.dueDate});
+      status:'Completed',progress:100,startDate:history.startDate,dueDate:history.dueDate});
     tasks.push(past);
-    for (const m of person.tasks) tasks.push(new Task({...identity,projectId:active._id,title:m.title,description:m.description,
-      plannedDates:m.plannedDates,estimatedHours:m.estimatedHours,startDate:noon(m.start),dueDate:noon(m.end)}));
+    for (const [n,m] of person.tasks.entries()) tasks.push(new Task({...identity,projectId:active._id,title:m.title,description:m.description,
+      plannedDates:m.plannedDates,status:n?'To Do':'In Progress',estimatedHours:m.estimatedHours,startDate:noon(m.start),dueDate:noon(m.end)}));
+    // The week of 21 Dec also holds CRM days, so it stays Draft. Earlier weeks await approval.
     for (const week of person.weeks) drafts.push({
-      tenantId,employeeId:person.employeeId,weekStart:week.weekStart,status:'Draft',totalHours:0,
+      tenantId,employeeId:person.employeeId,weekStart:week.weekStart,
+      status:week.weekStart<weekOf(start).weekStart?'Pending':'Draft',
+      totalHours:week.entries.reduce((sum,e)=>sum+e.hours,0),
       entries:week.entries.map(e=>({...e,project:history.name,projectId:history._id,task:past.title,taskId:past._id}))
     });
   }
@@ -160,6 +167,7 @@ async function apply(u,revision,session) {
   const details = {...summary,websiteId:history._id,crmId:active._id};
   const log = new Audit({_id:lockId(tenantId),tenantId,userId:u._id,action:'imported Megvica projects',details});
   await log.save({session});
+  if (stale.length) await Sheet.deleteMany({tenantId,_id:{$in:stale}},{session});
   await Project.insertMany([history,active],{session});
   await Task.insertMany(tasks,{session});
   if (drafts.length) await Sheet.insertMany(drafts,{session});

@@ -24,6 +24,7 @@ const validateUpsert = [
   body('entries').isArray({ min: 1, max: 100 }).withMessage('entries[] required'),
   body('entries.*.day').isInt({ min: 0, max: 6 }),
   body('entries.*.hours').isFloat({ min: 0, max: 24 }),
+  body('entries.*.billedHours').optional({nullable:true}).isFloat({ min: 0, max: 24 }),
   body('entries.*.taskId').optional({nullable:true,checkFalsy:true}).isMongoId(),
   body('entries.*.projectId').optional({nullable:true,checkFalsy:true}).isMongoId(),
   body('entries.*.project').optional().isString(),
@@ -102,6 +103,8 @@ const upsertTimesheet = async (req, res) => {
       }else normalized.push({...entry,taskId:task._id,projectId:task.projectId._id,project:task.projectId.name,task:task.title});
     }
     const totalHours = validateEntries(normalized);
+    // Billed time can never exceed the time logged on the same row.
+    for (const e of normalized) if (e.billedHours != null) e.billedHours = Math.min(Number(e.billedHours), Number(e.hours));
     const status = req.body.status === 'Draft' ? 'Draft' : 'Pending';
     if (status === 'Pending' && totalHours <= 0) return res.status(400).json({ message: 'Add hours before submitting' });
     if (role === 'Manager' && String(employeeId) !== String(userEmployeeId)) return res.status(403).json({ message: 'Submit only your own week' });

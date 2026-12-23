@@ -7,6 +7,7 @@ const TimesheetEntrySchema = new mongoose.Schema({
   project: { type: String, default: '' },                 // optional free text / project code
   task: { type: String, default: '' },
   hours: { type: Number, min: 0, max: 24, default: 0 },
+  billedHours: { type: Number, min: 0, max: 24 },
   notes: { type: String, default: '' },
 }, { _id: false });
 

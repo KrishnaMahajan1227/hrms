@@ -18,6 +18,14 @@ test('Worklane V6 assignments and eight editable review prompts per intern',()=>
   }
 });
 
+test('website estimates fit the 10-7 office day',()=>{
+  const {maxDayHours,websiteHours}=require('../imports/megvicaHours');
+  for(let p=0;p<7;p++) for(let d=0;d<8;d++){
+    const h=websiteHours(p,d);
+    assert.ok(h.hours<=maxDayHours && h.billedHours>0 && h.billedHours<h.hours);
+  }
+});
+
 test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONGO_URI,timeout:90000},async t=>{
   const url=new URL(process.env.TEST_MONGO_URI);
   url.pathname='/hr_test_'+randomUUID().replaceAll('-','');
@@ -123,7 +131,7 @@ test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONG
     assert.deepEqual(await Sheet.find({_id:{$in:originals}}).sort('_id').lean(),beforeSheets);
     assert.deepEqual(await accounts(),before);
     const created=await Sheet.find({_id:{$nin:originals}}).lean();
-    assert.ok(created.every(s=>s.status==='Draft'&&s.totalHours===0&&s.entries.every(e=>e.hours===0&&String(e.projectId)===one.websiteId)));
+    assert.ok(created.every(s=>s.totalHours>0&&s.entries.every(e=>e.hours<=49/6&&e.billedHours<e.hours&&String(e.projectId)===one.websiteId)));
     assert.equal(created.flatMap(s=>s.entries).length,35);
     assert.ok(created.every(s=>s.weekStart.toLocaleDateString('en-CA')!=='2026-12-21'||s.entries.every(e=>e.day<=1)));
   });
@@ -150,10 +158,9 @@ test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONG
     const [task]=await Task.find({assigneeId:staff.kartik._id,plannedDates:'2026-12-23'});
     const upsert='/timesheets/upsert';
     const original={weekStart:'2026-12-21',revision:s.updatedAt,entries:s.entries};
-    await call('kartik',upsert,original,400);
     await call('kartik',upsert,{...original,entries:[{taskId:task.id,day:1,hours:1}]},400);
     await call('pranita',upsert,{weekStart:'2026-12-21',entries:[{taskId:task.id,day:2,hours:1}]},403);
-    const entries=s.entries.map(row=>({...row,hours:2,notes:'Verified'}));
+    const entries=s.entries.map(row=>({...row,hours:2,billedHours:2,notes:'Verified'}));
     if(new Date()>=new Date('2026-12-23T00:00:00+05:30')) entries.push({taskId:task.id,day:2,hours:3,notes:'Tested login'});
     const draft=await call('kartik',upsert,{...original,entries,status:'Draft'});
     assert.equal(draft.totalHours,entries.length===3?7:4);
