@@ -9,6 +9,7 @@ import "../styles/projects.css";
 import ProjectDialog from "../components/ProjectDialog";
 import MegvicaSetup from "../components/MegvicaSetup";
 import ProjectTimeline from "../components/ProjectTimeline";
+import { LogHours, BillingPanel } from "../components/WorkLog";
 
 const api = apiBase + "/api/projects";
 const states = ["To Do", "In Progress", "On Hold", "In Review", "Completed"];
@@ -49,7 +50,7 @@ function Workspace() {
     [people, setPeople] = useState([]),
     [managers, setManagers] = useState([]),
     [active, setActive] = useState(params.get("project") || ""),
-    [view, setView] = useState("board"),
+    [view, setView] = useState("list"),
     [mine, setMine] = useState(
       user.role === "Employee" || params.get("mine") === "1",
     ),
@@ -62,6 +63,7 @@ function Workspace() {
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const [projectSearch, filterProjects] = useState("");
+  const [log, setLog] = useState(null);
   const leader = ["Admin", "Manager"].includes(user.role);
   async function refresh(signal) {
     const { data: d } = await axios.get(api, { signal });
@@ -92,7 +94,7 @@ function Workspace() {
         .catch((e) => !c.signal.aborted && setError(err(e)));
     return () => c.abort();
   }, [user._id, leader]);
-  useQuietRefresh(() => refresh().catch(() => {}), loaded && !form && !busy);
+  useQuietRefresh(() => refresh().catch(() => {}), loaded && !form && !busy && !log);
   const selected = data.tasks.find((t) => t._id === detail);
   const historyAllowed = Boolean(selected && (
     id(selected.assigneeId) === user.employeeId ||
@@ -289,8 +291,15 @@ function Workspace() {
           <h1>Projects & tasks</h1>
           <p>Plan work, track progress and log hours in one place.</p>
         </div>
+        <div className="pm-actions">
+          {user.employeeId && (
+            <>
+              <button onClick={() => setLog({ isNew: true })}>+ Add my task</button>
+              <button className="pm-primary" onClick={() => setLog({})}>Log hours</button>
+            </>
+          )}
         {leader && (
-          <div className="pm-actions">
+          <>
             {data.canImportMegvica && <MegvicaSetup disabled={busy || !!form}
               onApplied={async (crmId) => {
                 setActive(crmId);
@@ -304,8 +313,9 @@ function Workspace() {
             <button className="pm-primary" onClick={() => projectEdit()}>
               + New project
             </button>
-          </div>
+          </>
         )}
+        </div>
       </header>
       {error && (
         <p className="pm-alert" role="alert">
@@ -327,28 +337,25 @@ function Workspace() {
         </p>
       )}
       {myWork.length > 0 && (
-        <details
-          className="pm-my-work"
-          open={user.role === "Employee" || params.get("mine") === "1"}
-        >
-          <summary>My assigned work ({myWork.length})</summary>
-          <div>
+        <details className="pm-my-work" open>
+          <summary>My work ({myWork.length})</summary>
+          <ul>
             {myWork.map((t) => (
-              <button
-                key={t._id}
-                onClick={() => {
-                  setActive(t.projectId);
-                  setDetail(t._id);
-                }}
-              >
-                <strong>{t.title}</strong>
-                <small>
-                  {data.projects.find((p) => p._id === t.projectId)?.name} ·{" "}
-                  {t.status} · Due {date(t.dueDate)}
-                </small>
-              </button>
+              <li key={t._id}>
+                <div>
+                  <button className="pm-link" onClick={() => { setActive(t.projectId); setDetail(t._id); }}>{t.title}</button>
+                  <small>{data.projects.find((p) => p._id === t.projectId)?.name}</small>
+                </div>
+                <span className={overdue(t) ? "pm-chip pm-late" : "pm-chip"}>Due {date(t.dueDate)}</span>
+                <select aria-label={"Status of " + t.title} data-v={t.status} value={t.status} disabled={busy}
+                  onChange={(e) => act(() => axios.patch(api + "/tasks/" + t._id + "/status", { status: e.target.value }), "Task updated")}>
+                  {states.map((s) => <option key={s}>{s}</option>)}
+                </select>
+                <span>{t.actualHours.toFixed(1)}h logged</span>
+                <button onClick={() => setLog({ taskId: t._id })}>Log hours</button>
+              </li>
             ))}
-          </div>
+          </ul>
         </details>
       )}
       <div className="pm-layout">
@@ -398,14 +405,22 @@ function Workspace() {
               <div className="pm-project-head">
                 <div>
                   <h2>{project.name}</h2>
-                  <p>
-                    {project.client ? project.client + " · " : ""}{project.status || "Active"} ·{" "}
-                    {project.description || "No description"} · Due{" "}
-                    {date(project.dueDate)} · {project.priority}
-                  </p>
-                  <small>
-                    {(project.memberIds||[]).filter(Boolean).map((p) => p.name).join(" · ")}
-                  </small>
+                  <div className="pm-chips">
+                    <span className="pm-chip" data-v={project.status || "Active"}>{project.status || "Active"}</span>
+                    <span className="pm-chip" data-v={project.priority}>{project.priority} priority</span>
+                    <span className="pm-chip">Due {date(project.dueDate)}</span>
+                    {project.client && <span className="pm-chip">{project.client}</span>}
+                  </div>
+                  {project.description && <p>{project.description}</p>}
+                  <div className="pm-chips" aria-label="Team">
+                    {(project.memberIds || []).filter(Boolean).map((p) => (
+                      <span className="pm-person" key={p._id}>{p.name}</span>
+                    ))}
+                  </div>
+                  <div className="pm-overall">
+                    <progress max="100" value={project.progress} aria-label="Project progress" />
+                    <strong>{project.progress}% complete</strong>
+                  </div>
                 </div>
                 <div className="pm-actions">
                   {project.canManage && (
@@ -424,7 +439,7 @@ function Workspace() {
                   )}
                   {canManage && (
                     <button className="pm-primary" onClick={() => taskEdit()}>
-                      + Task
+                      + Add task
                     </button>
                   )}
                 </div>
@@ -439,19 +454,21 @@ function Workspace() {
               </div>
               <div className="pm-toolbar">
                 <div className="pm-toggle">
-                  {["board", "list", "timeline", "workload"].map((v) => (
+                  {["list", "board", "timeline", "workload", ...(project.canManage ? ["billing"] : [])].map((v) => (
                     <button
                       key={v}
                       aria-pressed={view === v}
                       onClick={() => setView(v)}
                     >
-                      {v === "board"
+                      {v === "billing"
+                        ? "Hours & billing"
+                        : v === "board"
                         ? "Board"
                         : v === "list"
                           ? "List"
                           : v === "timeline"
                             ? "Timeline"
-                          : "Workload"}
+                          : "Team workload"}
                     </button>
                   ))}
                 </div>
@@ -521,7 +538,7 @@ function Workspace() {
                                 {t.actualHours.toFixed(1)}/{t.estimatedHours}h
                               </span>
                             </div>
-                            <span className="pm-priority">{t.priority}</span>
+                            <span className="pm-chip" data-v={t.priority}>{t.priority}</span>
                           </article>
                         ))}
                     </section>
@@ -529,7 +546,7 @@ function Workspace() {
                 </div>
               )}
               {view === "list" && (
-                <div className="pm-table">
+                <div className="pm-table pm-list">
                   <table>
                     <thead>
                       <tr>
@@ -551,26 +568,39 @@ function Workspace() {
                             >
                               {t.title}
                             </button>
+                            {t.selfAdded && <span className="pm-chip">Self-added</span>}
                           </td>
-                          <td>{t.assigneeId?.name}</td>
-                          <td className={overdue(t) ? "pm-overdue" : ""}>
+                          <td data-label="Assigned to">{t.assigneeId?.name || "Unassigned"}</td>
+                          <td data-label="Due" className={overdue(t) ? "pm-overdue" : ""}>
                             {date(t.dueDate)}
                           </td>
-                          <td>{t.status}</td>
-                          <td>{t.progress}%</td>
-                          <td>
+                          <td data-label="Status">
+                            {canChange(t) && !project.archived ? (
+                              <select aria-label={"Status of " + t.title} data-v={t.status} value={t.status} disabled={busy}
+                                onChange={(e) => status(t, e.target.value)}>
+                                {states.map((s) => <option key={s}>{s}</option>)}
+                              </select>
+                            ) : (
+                              <span className="pm-chip" data-v={t.status}>{t.status}</span>
+                            )}
+                          </td>
+                          <td data-label="Progress">
+                            <progress max="100" value={t.progress} /> {t.progress}%
+                          </td>
+                          <td data-label="Hours">
                             {t.actualHours.toFixed(1)} / {t.estimatedHours}
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                  {!tasks.length && <p>No matching tasks.</p>}
+                  {!tasks.length && <p>{allTasks.length ? "No tasks match your search or filter." : canManage ? "No tasks yet. Choose “+ Add task” to assign the first one." : "No tasks yet."}</p>}
                 </div>
               )}
               {view === "timeline" && (
                 <ProjectTimeline project={project} tasks={tasks} today={today()} onOpen={setDetail} />
               )}
+              {view === "billing" && project.canManage && <BillingPanel key={project._id} projectId={project._id} />}
               {view === "workload" && (
                 <div className="pm-table">
                   <table>
@@ -653,6 +683,10 @@ function Workspace() {
           )}
         </section>
       </div>
+      {log && (
+        <LogHours start={log} data={data} employeeId={user.employeeId} close={() => setLog(null)}
+          done={async (msg) => { setLog(null); setMessage(msg); await refresh().catch((e) => setError(err(e))); }} />
+      )}
       {form && (
         <ProjectDialog close={() => setForm(null)}>
           <form className="pm-modal" onSubmit={save}>

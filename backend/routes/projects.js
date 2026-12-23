@@ -205,9 +205,15 @@ async function taskInput(u,b,p,existing){
  }
  return {title:text(b.title,160,true),description:text(b.description||'',4000),assigneeId,startDate,dueDate,parentId,priority:pick(b.priority||'Medium',priorities),estimatedHours:num(b.estimatedHours??0,0,10000)};
 }
-router.post('/:id/tasks',leaders,async(req,res)=>{
- const u=req.user,p=await projectFor(u,req.params.id);if(!canManage(u,p)||p.archived)fail(403,'Project is not editable');
- const fields=await taskInput(u,req.body,p);const task=await Task.create({tenantId:u.tenantId,projectId:p._id,createdBy:u._id,...fields});await audit(u,'assigned project task',{projectId:p._id,taskId:task._id,assigneeId:task.assigneeId});res.status(201).json(task);
+// A team member can add their own task: always assigned to themselves, inside the project dates.
+function ownTaskInput(u,b,p){
+ if(!u.employeeId||!p.memberIds.some(id=>same(id,u.employeeId)))fail(403,'You can add tasks only to projects you belong to');
+ if(p.status==='Completed')fail(409,'This project is completed');
+ return {title:text(b.title,160,true),description:text(b.description||'',4000),assigneeId:u.employeeId,startDate:p.startDate,dueDate:p.dueDate,selfAdded:true};
+}
+router.post('/:id/tasks',async(req,res)=>{
+ const u=req.user,p=await projectFor(u,req.params.id);if(p.archived)fail(403,'Project is not editable');
+ const fields=canManage(u,p)?await taskInput(u,req.body,p):ownTaskInput(u,req.body,p);const task=await Task.create({tenantId:u.tenantId,projectId:p._id,createdBy:u._id,...fields});await audit(u,'assigned project task',{projectId:p._id,taskId:task._id,assigneeId:task.assigneeId});res.status(201).json(task);
 });
 router.put('/tasks/:id',leaders,async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canManage(u,project)||project.archived||task.archived)fail(403,'Task is not editable');
@@ -235,6 +241,28 @@ router.post('/tasks/:id/comments',async(req,res)=>{
 router.get('/tasks/:id/history',async(req,res)=>{
  const u=req.user,{task}=await taskFor(u,req.params.id);
  res.json(await Audit.find({tenantId:u.tenantId,'details.taskId':task._id}).populate('userId','name').select('action details createdAt userId').sort({createdAt:-1}).limit(100).lean());
+});
+// Billing is the manager's decision: employees log hours, the project manager marks them.
+async function billingProject(u,id){const p=await projectFor(u,id);if(!canManage(u,p))fail(403,'Only the project manager can see billing');return p;}
+router.get('/:id/hours',leaders,async(req,res)=>{
+ const u=req.user,p=await billingProject(u,req.params.id);
+ const sheets=await Sheet.find({tenantId:u.tenantId,'entries.projectId':p._id}).populate({path:'employeeId',select:'name',match:{tenantId:u.tenantId}}).lean();
+ const rows=sheets.flatMap(s=>s.entries.filter(e=>e.taskId&&same(e.projectId,p._id)&&e.hours>0).map(e=>{
+  const d=new Date(s.weekStart);d.setDate(d.getDate()+e.day);
+  return {sheetId:s._id,taskId:e.taskId,day:e.day,date:d.toLocaleDateString('en-CA'),name:s.employeeId?.name||'Employee',own:same(s.employeeId?._id,u.employeeId),task:e.task,notes:e.notes,hours:e.hours,billedHours:e.billedHours??null,status:s.status};
+ }));
+ res.json(rows.sort((a,b)=>b.date.localeCompare(a.date)));
+});
+router.patch('/:id/hours',leaders,async(req,res)=>{
+ const u=req.user,p=await billingProject(u,req.params.id),{sheetId,taskId,day,billable}=req.body;
+ if(![true,false,null].includes(billable))fail(400,'Choose a valid option');
+ const sheet=await Sheet.findOne({_id:validId(sheetId),tenantId:u.tenantId,status:{$in:['Pending','Approved']}});
+ if(!sheet)fail(409,'Only submitted or approved hours can be marked');
+ if(same(sheet.employeeId,u.employeeId))fail(403,'Another manager must mark your own hours');
+ const entry=sheet.entries.find(e=>same(e.taskId,validId(taskId))&&e.day===Number(day)&&same(e.projectId,p._id));
+ if(!entry)fail(404,'Hours not found');
+ entry.billedHours=billable===null?undefined:billable?entry.hours:0;
+ await sheet.save();await audit(u,'marked billing',{projectId:p._id,taskId:entry.taskId,timesheetId:sheet._id,day:entry.day,billable});res.json({ok:true});
 });
 router.put('/tasks/:id/worklog',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canWork(u,task)||project.archived||task.archived)fail(403,'Only the assigned employee can log work');

@@ -8,7 +8,7 @@ const schema=new mongoose.Schema({
  priority:{type:String,enum:['Low','Medium','High','Urgent'],default:'Medium'},
  status:{type:String,enum:['To Do','In Progress','On Hold','In Review','Completed'],default:'To Do'},
  progress:{type:Number,min:0,max:100,default:0},estimatedHours:{type:Number,min:0,max:10000,default:0},
- historyOnly:Boolean, plannedDates:{type:[String],default:undefined},
+ selfAdded:Boolean, historyOnly:Boolean, plannedDates:{type:[String],default:undefined},
  comments:[{authorId:{type:Id,ref:'User'},authorName:String,text:{type:String,maxlength:2000},attachment:{type:String,maxlength:1000},at:{type:Date,default:Date.now}}],
  archived:{type:Boolean,default:false},createdBy:{type:Id,ref:'User',required:true}
 },{timestamps:true});

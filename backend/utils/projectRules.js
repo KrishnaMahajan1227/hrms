@@ -24,7 +24,8 @@ function validateEntries(entries){
 }
 function upsertTaskEntry(entries, entry){
  const next=entries.map(x=>({...x}));const i=next.findIndex(x=>Number(x.day)===entry.day&&same(x.taskId,entry.taskId));
- if(i>=0)next[i]=entry;else next.push(entry);
+ // A manager's billing mark survives only while the hours stay the same.
+ if(i>=0)next[i]=next[i].billedHours!=null&&next[i].hours===entry.hours?{...entry,billedHours:next[i].billedHours}:entry;else next.push(entry);
  if(next.length>100)throw Object.assign(new Error('Maximum 100 entries per week'),{status:400});
  return {entries:next,totalHours:validateEntries(next)};
 }

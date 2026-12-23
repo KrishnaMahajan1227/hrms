@@ -320,10 +320,6 @@ function TimesheetWorkspace() {
       setError('Each day must total between 0 and 24 hours.');
       return;
     }
-    if (user.role === 'Employee' && data.some((row) => row.hours > 0 && !row.taskId && !row.task)) {
-      setError('Choose a project and task for every row with hours.');
-      return;
-    }
     if (nextStatus === 'Pending' && total <= 0) {
       setError('Enter hours before submitting this week.');
       return;
@@ -403,7 +399,12 @@ function TimesheetWorkspace() {
     (r) => r.status === 'Pending' && r.employeeId?._id !== user.employeeId,
   );
   // Employees pick from what their Manager or TL assigned. Others keep free text if they have no tasks.
-  const useLists = user.role === 'Employee' || tasks.length > 0;
+  const useLists = tasks.length > 0;
+  // A row typed by hand (now or saved earlier) stays a text box.
+  const typed = (row) => row.manual || (!row.taskId && !row.projectId && Boolean(row.project || row.task));
+  const patchRow = (index, changes) =>
+    update(entries.map((row, i) => (i === index ? { ...row, ...changes } : row)));
+  const OWN = '__own';
   const openTasks = (row) => {
     const date = shift(week, row.day);
     return tasks.filter(
@@ -414,14 +415,16 @@ function TimesheetWorkspace() {
     );
   };
   const chooseProject = (index, id) => {
+    if (id === OWN) return patchRow(index, { manual: true, ownTask: false, projectId: undefined, project: '', taskId: undefined, task: '' });
     const project = tasks.find((t) => t.projectId === id)?.project || '';
     update(
       entries.map((row, i) =>
-        i === index ? { ...row, projectId: id || undefined, project, taskId: undefined, task: '' } : row,
+        i === index ? { ...row, manual: false, ownTask: false, projectId: id || undefined, project, taskId: undefined, task: '' } : row,
       ),
     );
   };
   const chooseTask = (index, id) => {
+    if (id === OWN) return patchRow(index, { ownTask: true, taskId: undefined, task: '' });
     const task = tasks.find((t) => t._id === id);
     update(
       entries.map((r, i) =>
@@ -561,7 +564,7 @@ function TimesheetWorkspace() {
             {taskError && <p className="ts-feedback ts-error">{taskError}</p>}
             {tasks.length > 0 && !locked && !entries.some(r => r.notes?.startsWith('Suggested • ')) && (
               <div className="ts-feedback">
-                Choose the project and task assigned by your Manager or TL.
+                Pick an assigned project and task, or choose “Type my own”.
               </div>
             )}
             {!submitted && entries.some(r => r.notes?.startsWith('Suggested • ')) && (
@@ -604,7 +607,7 @@ function TimesheetWorkspace() {
                       {fields.map((field) => (
                         <label key={field} className={'ts-field ts-' + field}>
                           <span>{labels[field]}</span>
-                          {field === 'project' && !locked && useLists ? (
+                          {field === 'project' && !locked && useLists && !typed(row) ? (
                             <select
                               aria-label={days[row.day] + ' project'}
                               value={row.projectId || ''}
@@ -617,8 +620,9 @@ function TimesheetWorkspace() {
                               {[...new Map(openTasks(row).map((t) => [t.projectId, t.project]))].map(([value, name]) => (
                                 <option key={value} value={value}>{name}</option>
                               ))}
+  <option value={OWN}>+ Type my own</option>
                             </select>
-                          ) : field === 'task' && !locked && useLists ? (
+                          ) : field === 'task' && !locked && useLists && !typed(row) && !row.ownTask && !(row.projectId && !row.taskId && row.task) ? (
                             <select
                               aria-label={days[row.day] + ' assigned task'}
                               title={row.task || 'Choose task'}
@@ -634,6 +638,7 @@ function TimesheetWorkspace() {
                                 .map((t) => (
                                   <option key={t._id} value={t._id}>{t.title}</option>
                                 ))}
+  <option value={OWN}>+ Type my own</option>
                             </select>
                           ) : field === 'notes' && (assignment?.historyOnly || assignment?.plannedDates?.length) ? (
                             <textarea

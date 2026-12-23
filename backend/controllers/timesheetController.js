@@ -103,6 +103,11 @@ const upsertTimesheet = async (req, res) => {
       }else normalized.push({...entry,taskId:task._id,projectId:task.projectId._id,project:task.projectId.name,task:task.title});
     }
     const totalHours = validateEntries(normalized);
+    // Only a manager or admin decides billing. Keep their mark while the hours are unchanged.
+    if (role !== 'Admin') for (const e of normalized) {
+      const old = previous?.entries.find(o => same(o.taskId, e.taskId) && same(o.projectId, e.projectId) && o.task === (e.task || '') && Number(o.day) === Number(e.day));
+      e.billedHours = old && Number(old.hours) === Number(e.hours) ? old.billedHours : undefined;
+    }
     // Billed time can never exceed the time logged on the same row.
     for (const e of normalized) if (e.billedHours != null) e.billedHours = Math.min(Number(e.billedHours), Number(e.hours));
     const status = req.body.status === 'Draft' ? 'Draft' : 'Pending';
