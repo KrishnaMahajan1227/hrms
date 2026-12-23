@@ -19,6 +19,12 @@ const {
 } = require('../controllers/holidayController');
 
 // HR/Admin can CRUD; Everyone with module can view
+// Must stay above the /:id routes.
+const calendar = require('../controllers/indianCalendarController');
+const calendarAccess = [authMiddleware, roleMiddleware(['Admin', 'HR']), moduleMiddleware(['LeaveManagement'])];
+router.get('/indian-calendar', calendarAccess, calendar.show);
+router.put('/indian-calendar', calendarAccess, calendar.mark);
+
 router.get(
   '/',
   authMiddleware,

@@ -1,3 +1,18 @@
+# Update megvica-projects-3 (23 Dec 2026)
+
+- **Holidays:** no holiday is added automatically. Admin/HR open Holiday calendar → Indian calendar and mark each date Full, Optional or Not a holiday, per location. Official festival dates are included for 2026 and 2027; other years show fixed dates and Good Friday. Add later years in `backend/data/indiaHolidays.js`.
+- **Projects:** the owning manager can edit details, status, client, dates (optionally moving open tasks), team and project manager, and can use the Timeline view. A Manager with the "Delivery manager" access profile (set in Employees) manages every company project.
+
+## Also in this release
+
+Deploy backend and frontend together. No database script is needed.
+
+- **Working week (per company):** Organization structure → Working week (Admin/HR). Companies whose name starts with "Megvica" default to Monday–Saturday. Other companies stay Monday–Friday until they change it.
+- **What follows it:** new leave requests, automatic absence marking, the attendance calendar, payroll working days and the Megvica CRM schedule.
+- **After updating:** rebuild any open payroll cycle. A rebuild counts Saturdays for the whole month, so check Saturday attendance first. Approved leave and closed payroll are not recalculated.
+- **Delete:** Admins (any project) and managers (their own projects) can delete projects and tasks. Hours already recorded stay in timesheets.
+- **Already imported the Megvica plan?** Its dates do not move on their own. Delete both imported projects and run Megvica setup again, or edit task dates. Deleting discards task progress and comments.
+
 > **Megvica project setup** · Open [START-HERE.html](START-HERE.html) locally. After deploying both services, sign in as the designated company manager or administrator and open Projects & tasks → Megvica setup. Only the confirmed import adds projects.
 
 > For an existing Vercel deployment, follow [PERFORMANCE.md](PERFORMANCE.md). This source package does not contain a prebuilt dist or live environment files.

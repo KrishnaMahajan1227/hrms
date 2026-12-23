@@ -2,13 +2,13 @@
 
 # HR Suite performance update
 
-Patch `megvica-projects-1` keeps the existing two-service configuration, sign-in flows and MongoDB database. The frontend and backend must be released together because the updated screens use two additional read endpoints.
+Patch `megvica-projects-3` keeps the existing two-service configuration, sign-in flows and MongoDB database. The frontend and backend must be released together because the updated screens use two additional read endpoints.
 
 ## Deploy to your existing Vercel project
 
 1. Extract this archive and merge the contents at the existing repository root. Keep `.git`, private uploads, local environment files and the environment variables in Vercel. The root contains `vercel.json`, `backend/`, `frontend/` and `shared/`.
 2. Deploy both services together through the current project. No new environment variable, separate cache server or manual data migration is required. The first database connection can take longer while additional indexes are created.
-3. Open `/api/health` and check that `patch` is `megvica-projects-1`. Open `/api/ready` and confirm that `database` is `connected`. Refresh existing browser tabs once to load the updated bundle.
+3. Open `/api/health` and check that `patch` is `megvica-projects-3`. Open `/api/ready` and confirm that `database` is `connected`. Refresh existing browser tabs once to load the updated bundle.
 4. Check the Employee attendance calendar and switch between personal and team views with a manager account. Confirm that a saved change is visible after returning to the screen. Use a test account for any write checks.
 
 The live site and production database were left untouched. A code rollback restores the previous matching services. It does not undo a confirmed data import. The added indexes and setup record can stay in the database.

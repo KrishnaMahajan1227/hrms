@@ -1,3 +1,4 @@
+const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const mongoose = require('mongoose');
 const { fail } = require('../utils/workforce');
 const { normalizeStructure, computeFromNormalized, structuresForMonth, earningsKeys, deductionKeys, round2 } = require('../utils/payrollAmounts');
@@ -49,12 +50,12 @@ async function holidaySet(tenantId, from, to, location='') {
   }
   return set;
 }
-function countWorkdays(from, to, holSet) {
+function countWorkdays(from, to, holSet, weeklyOffs) {
   let c=0;
   const cur = ymd0(from), end=ymd0(to);
   while (cur <= end) {
     const dow = cur.getDay();
-    if (dow !== 0 && dow !== 6 && !holSet.has(cur.getTime())) c++;
+    if (!weeklyOffs.includes(dow) && !holSet.has(cur.getTime())) c++;
     cur.setDate(cur.getDate()+1);
   }
   return c;
@@ -118,6 +119,7 @@ async function buildLines({ tenantId, cycle }) {
   const to   = lastOfMonth(year, month);
 
   const workdaysByLocation = new Map();
+  const weeklyOffs = await companyWeeklyOffs(tenantId);
 
   const exits = await Exit.find({ tenantId, status:'Completed', lastDay:{ $lte:to } }).select('employeeId lastDay').lean();
   const ended = exits.filter(exit => exit.lastDay < from).map(exit => exit.employeeId);
@@ -146,7 +148,7 @@ async function buildLines({ tenantId, cycle }) {
   for (const emp of emps) {
     const location = emp.location || '';
     if (!workdaysByLocation.has(location)) {
-      workdaysByLocation.set(location, countWorkdays(from, to, await holidaySet(tenantId, from, to, location)));
+      workdaysByLocation.set(location, countWorkdays(from, to, await holidaySet(tenantId, from, to, location), weeklyOffs));
     }
     const monthWorkdays = workdaysByLocation.get(location);
     const cutoff = cutoffs.get(String(emp._id));

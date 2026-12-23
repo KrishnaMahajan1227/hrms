@@ -4,7 +4,7 @@
 
 # HR Suite
 
-**Patch megvica-projects-1** · React and Vite frontend · Express API · MongoDB
+**Patch megvica-projects-3** · React and Vite frontend · Express API · MongoDB
 
 The combined download contains both projects, their lockfiles, tests and the frontend source. Keep the `backend` and `frontend` folders beside each other.
 

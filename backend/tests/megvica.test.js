@@ -76,9 +76,9 @@ test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONG
     await call('krishna',preview,null,409);
     await conflict.deleteOne();
   });
-  await t.test('preview has no writes, 21 weekly drafts, 56 prompts and 20 weekdays',async()=>{
+  await t.test('preview has no writes, 21 weekly drafts, 56 prompts and 20 working days',async()=>{
     const p=await call('krishna',preview);
-    assert.deepEqual([p.rows,p.sheets,p.team.length,p.crmTasks,p.days.length,p.days[0],p.days.at(-1)],[56,21,7,28,20,'2026-12-23','2027-01-19']);
+    assert.deepEqual([p.rows,p.sheets,p.team.length,p.crmTasks,p.days.length,p.days[0],p.days.at(-1)],[56,21,7,28,20,'2026-12-23','2027-01-14']);
     assert.equal(JSON.stringify(p).includes('@'),false);
     assert.equal(await Project.countDocuments(),0);
     assert.equal(await Sheet.countDocuments(),0);
@@ -98,7 +98,7 @@ test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONG
     endDate:new Date('2026-12-21T00:00:00+05:30'),status:'Manager_Approved',leaveType:'casual',reason:'Test'});
   await User.updateOne({_id:users.rohan._id},{activationExpires:new Date(0)});
   const p=await call('meghna',preview);
-  assert.deepEqual([p.preserved.length,p.skipped.length,p.sheets,p.rows,p.days.at(-1)],[4,1,17,35,'2027-01-20']);
+  assert.deepEqual([p.preserved.length,p.skipped.length,p.sheets,p.rows,p.days.at(-1)],[4,1,17,35,'2027-01-15']);
   assert.deepEqual(p.expired,['Test rohan']);
   const before=await accounts();
   await t.test('failure after task creation rolls back projects, tasks, drafts and receipt',async()=>{

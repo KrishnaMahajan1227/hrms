@@ -12,6 +12,7 @@ const Sheet = require('../models/Timesheet');
 const Audit = require('../models/AuditLog');
 const {fail,dayStart} = require('../utils/workforce');
 const {weekOf,same} = require('../utils/projectRules');
+const {resolveWeeklyOffs} = require('../utils/weeklyOff');
 const {start,website,crm,websiteDays,assignments,milestones} = require('./megvicaPlan');
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -25,12 +26,16 @@ const ymd = date => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'
 const lockId = tenant => new mongoose.Types.ObjectId(digest(['megvica-dec-2026',tenant]).slice(0,24));
 const receipt = async (tenantId,session) => {
   const log = await Audit.findOne({tenantId,_id:lockId(tenantId),action:'imported Megvica projects'}).session(session).lean();
-  return log && {applied:true,at:log.createdAt,...log.details};
+  if (!log) return log;
+  // Deleting both imported projects allows the plan to be imported again.
+  const {websiteId,crmId} = log.details;
+  if (!await Project.exists({tenantId,_id:{$in:[websiteId,crmId]}}).session(session)) return null;
+  return {applied:true,at:log.createdAt,...log.details};
 };
 
 async function roster(u,session) {
   const tenantId = u.tenantId;
-  const company = await Company.findOne({tenantId,status:'Active'}).select('name').session(session).lean();
+  const company = await Company.findOne({tenantId,status:'Active'}).select('name weeklyOffs').session(session).lean();
   if (!company || !/^megvica\b/i.test(company.name.trim())) fail(403,'Open the active Megvica company.');
   const keys = ['krishna','meghna',...assignments.map(a=>a.key)];
   const users = await User.find({tenantId,email:{$in:keys.map(email)},disabled:{$ne:true}})
@@ -58,12 +63,12 @@ async function roster(u,session) {
     if (key!=='krishna') members.push(person);
   }
   if (issues.length) fail(409,'Check active accounts and linked employee records for '+issues.join(', ')+'. All seven employees must be in Pune and report to Krishna. Nothing was added.');
-  return {company:company.name,manager,members,expired};
+  return {company:company.name,weeklyOffs:resolveWeeklyOffs(company),manager,members,expired};
 }
 
 async function plan(u,session) {
   const tenantId = u.tenantId;
-  const {company,manager,members,expired} = await roster(u,session);
+  const {company,weeklyOffs,manager,members,expired} = await roster(u,session);
   const names = await Project.find({tenantId}).select('name').session(session).lean();
   const conflicts = names.filter(p=>/^(?:megvicawebsite(?:revamp|redesign)?|worklane(?:crm)?(?:v1)?)$/.test(p.name.toLowerCase().replace(/[^a-z0-9]/g,'')));
   if (conflicts.length) fail(409,'An existing project matches this plan ('+conflicts.map(p=>p.name).join(', ')+'). Review it in Projects. No records were changed.');
@@ -73,7 +78,7 @@ async function plan(u,session) {
   const closed = new Set(holidays.filter(h=>!h.location || h.location.trim().toLowerCase()==='pune').map(h=>ymd(h.date)));
   const days = [];
   for (const d=dayStart(start); days.length<20 && ymd(d)<'2027-04-01'; d.setDate(d.getDate()+1)) {
-    if (![0,6].includes(d.getDay()) && !closed.has(ymd(d))) days.push(ymd(d));
+    if (!weeklyOffs.includes(d.getDay()) && !closed.has(ymd(d))) days.push(ymd(d));
   }
   if (days.length!==20) fail(409,'Check the Pune holiday calendar before scheduling the CRM.');
   const memberIds = members.map(p=>p._id);
@@ -114,7 +119,7 @@ async function plan(u,session) {
       previous:a.previous,scope:a.notes,prompts,weeks:[...weeks.values()],tasks:milestones(a,days)};
   });
   const summary = {company,owner:manager.name,projects:2,websiteTasks:team.length,crmTasks:team.length*4,
-    sheets,rows,preserved,skipped,expired,days};
+    sheets,rows,preserved,skipped,expired,days,weeklyOffs};
   const revision=digest(['dec-2026-v1',tenantId,u._id,manager._id,summary,team]);
   const view = {applied:false,revision,...summary,team:team.map(({name,track,branch,area,partner,previous,scope,prompts,tasks})=>
     ({name,track,branch,area,partner,previous,scope,prompts,tasks}))};
@@ -146,6 +151,11 @@ async function apply(u,revision,session) {
       tenantId,employeeId:person.employeeId,weekStart:week.weekStart,status:'Draft',totalHours:0,
       entries:week.entries.map(e=>({...e,project:history.name,projectId:history._id,task:past.title,taskId:past._id}))
     });
+  }
+  const earlier = await Audit.findOne({tenantId,_id:lockId(tenantId)}).session(session).lean();
+  if (earlier) {
+    await Audit.deleteOne({tenantId,_id:earlier._id},{session});
+    await new Audit({tenantId,userId:earlier.userId,action:'replaced Megvica import record',details:earlier.details}).save({session});
   }
   const details = {...summary,websiteId:history._id,crmId:active._id};
   const log = new Audit({_id:lockId(tenantId),tenantId,userId:u._id,action:'imported Megvica projects',details});

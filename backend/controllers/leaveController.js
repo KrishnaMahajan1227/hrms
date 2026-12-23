@@ -3,6 +3,7 @@ const Attendance = require('../models/Attendance');
 const { lockSchedule, requireOpenPeriod } = require('../utils/attendancePolicy');
 const mongoose = require('mongoose');
 const { managerScope, fail } = require('../utils/workforce');
+const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const Leave = require('../models/Leave');
 const Employee = require('../models/Employee');
 const Notification = require('../models/Notification');
@@ -66,10 +67,11 @@ const calculateLeaveDays = async ({ tenantId, startDate, endDate, employeeLocati
 
   const holidaySet = await getHolidaySet(tenantId, current, end, employeeLocation);
 
+  const weeklyOffs = await companyWeeklyOffs(tenantId);
   let days = 0;
   while (current <= end) {
     const key = +current;
-    const isWeekend = current.getDay() === 0 || current.getDay() === 6;
+    const isWeekend = weeklyOffs.includes(current.getDay());
     const isHoliday = holidaySet.has(key);
     if (!isWeekend && !isHoliday) days += 1;
 

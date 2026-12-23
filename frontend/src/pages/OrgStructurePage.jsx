@@ -5,6 +5,7 @@ import { AuthContext } from '../context/authContext';
 import ProtectedRoute from '../components/ProtectedRoute';
 import axios from 'axios';
 import '../styles/OrgStructurePage.css';
+import WorkingWeek from '../components/WorkingWeek';
 
 const OrgStructurePage = () => {
   const { user } = useContext(AuthContext);
@@ -120,6 +121,8 @@ const OrgStructurePage = () => {
           {/* Alerts */}
           {error && <Alert variant="danger" className="org-alert">{error} <Button variant="light" disabled={loading} onClick={fetchData}>Retry</Button></Alert>}
 
+
+          <WorkingWeek />
 
           {/* Grids */}
           <Row className="g-4">

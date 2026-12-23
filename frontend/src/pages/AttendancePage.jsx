@@ -55,6 +55,7 @@ export default function AttendancePage() {
   const [today, setToday] = useState(null);
   const [holidays, setHolidays] = useState([]);
   const [leaves, setLeaves] = useState([]);
+  const [weeklyOffs, setWeeklyOffs] = useState([0]);
   const [month, setMonth] = useState(() => { const d = new Date(); d.setDate(1); d.setHours(0,0,0,0); return d; });
   const [detail, setDetail] = useState({ show: false, date: null, rec: null, holiday: null, leave: null });
 
@@ -94,6 +95,7 @@ export default function AttendancePage() {
         if (controller.signal.aborted) return;
         setMe(data.profile); setToday(data.today); setPunchReady(true);
         setPersonalRows(data.records); setHolidays(data.holidays); setLeaves(data.leaves);
+        setWeeklyOffs(data.weeklyOffs || [0]);
       } else {
         const records = await get('/api/attendance',{
           page,from:f.from || undefined,to:f.to || undefined,status:f.status || undefined,
@@ -178,7 +180,7 @@ export default function AttendancePage() {
     while (it <= end) {
       const key = ymd(it);
       const isOtherMonth = it.getMonth() !== month.getMonth();
-      const isWeekend = it.getDay() === 0 || it.getDay() === 6;
+      const isWeekend = weeklyOffs.includes(it.getDay());
       const isToday = key === ymd(new Date()); // fixed
 
       let rec = attMap[key] || null, leave = null;
@@ -201,7 +203,7 @@ export default function AttendancePage() {
       it.setDate(it.getDate() + 1);
     }
     return out;
-  }, [month, rows, holidays, leaves]);
+  }, [month, rows, holidays, leaves, weeklyOffs]);
 
   // -------- monthly status (employee left panel) --------
   const monthlyStats = useMemo(() => {
@@ -227,7 +229,7 @@ export default function AttendancePage() {
 
     while (cur <= end) {
       const k = ymd(cur);
-      const weekend = cur.getDay() === 0 || cur.getDay() === 6;
+      const weekend = weeklyOffs.includes(cur.getDay());
       if (!weekend && !holSet.has(k)) {
         const leave = leaveSet.get(k);
         if (leave && !['wfh','on-duty'].includes(leave.leaveType)) {
@@ -254,7 +256,7 @@ export default function AttendancePage() {
     const totalWorkdays = (() => {
       let d = 0, c = new Date(start);
       while (c <= end) {
-        const wd = c.getDay(); if (wd !== 0 && wd !== 6 && !holSet.has(ymd(c))) d++;
+        if (!weeklyOffs.includes(c.getDay()) && !holSet.has(ymd(c))) d++;
         c.setDate(c.getDate() + 1);
       }
       return d;
@@ -262,7 +264,7 @@ export default function AttendancePage() {
     const pct = (n) => totalWorkdays ? Math.round((n / totalWorkdays) * 100) : 0;
 
     return { leavesDays, onTime, lateIn, earlyOut, absent, totalWorkdays, pct };
-  }, [rows, holidays, leaves, month, isEmployee]);
+  }, [rows, holidays, leaves, month, isEmployee, weeklyOffs]);
 
   // -------- helpers --------
   const openDay = (cell) => setDetail({ show: true, date: cell.date, rec: cell.rec, holiday: cell.holiday, leave: cell.leave || null });
@@ -516,7 +518,7 @@ export default function AttendancePage() {
 
                               return (
                                 <button type="button"
-                                  aria-label={[date.toDateString(), label || (isWeekend ? 'Weekend' : ''), isToday ? 'Today' : ''].filter(Boolean).join(', ')}
+                                  aria-label={[date.toDateString(), label || (isWeekend ? 'Weekly off' : ''), isToday ? 'Today' : ''].filter(Boolean).join(', ')}
                                   key={key}
                                   onClick={() => openDay(cell)}
                                   className={`attn-day ${isOtherMonth ? 'is-other' : ''}`}
@@ -528,7 +530,7 @@ export default function AttendancePage() {
                                   {label ? (
                                     <div className="attn-day__badge"><Badge bg={badge} text={badge==='light'?'dark':undefined}><span className="attn-status-long">{label}</span><span className="attn-status-short">{holiday && !holiday.isOptional?'Hol':({Present:'P','Half-day':'½','On leave':'L',Absent:'A'}[label] || label)}</span></Badge></div>
                                   ) : isWeekend ? (
-                                    <div className="attn-day__muted">Weekend</div>
+                                    <div className="attn-day__muted">Weekly off</div>
                                   ) : (
                                     <div className="attn-day__muted">—</div>
                                   )}

@@ -14,7 +14,7 @@ const { timingSafeEqual } = require('node:crypto');
 const { previousIndiaDate } = require('./utils/attendanceSchedule');
 const { createDatabaseInitializer, classify } = require('./config/runtimeDatabase');
 const RELEASE = 'hr-suite-2026.12.17';
-const PATCH = 'megvica-projects-1';
+const PATCH = 'megvica-projects-3';
 
 // Routes
 const authRoutes = require('./routes/auth');

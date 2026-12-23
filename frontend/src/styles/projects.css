@@ -42,3 +42,5 @@
 .mv-setup .pm-alert{padding:10px;background:#fff4e2;color:#7f4617}
 .mv-setup .pm-form-body .pm-success{background:#e0f6e9;color:#155844;padding:10px}
 .mv-setup :is(header,footer){flex-shrink:0}
+.pm-page .pm-danger{color:#b42318;border-color:#f0c2bd}
+.pm-timeline section{border-top:1px solid var(--pm-line);padding:10px 0}.pm-timeline-row{display:grid;grid-template-columns:minmax(0,1.3fr) 170px minmax(0,1fr);gap:12px;align-items:center;padding:5px 0}.pm-track{position:relative;height:10px;background:#eef2f6;border-radius:5px;overflow:hidden}.pm-track span{position:absolute;top:0;bottom:0;border-radius:5px;background:#4f7fa8}.pm-track span.done{background:#368879}.pm-track span.late{background:#c0392b}@media(max-width:700px){.pm-timeline-row{grid-template-columns:1fr;gap:3px}}

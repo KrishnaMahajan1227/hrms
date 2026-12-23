@@ -58,7 +58,7 @@ export default function MegvicaSetup({onApplied, disabled}) {
             <h3>Worklane CRM · 23 Dec 2026 – {shortDate(plan.days.at(-1))} 2027</h3>
             <p>{plan.crmTasks} tasks · 20 working days · 4 phases per intern. Each 40 h estimate is for planning only. Interns enter their own time.</p>
             <details><summary>Check planned dates</summary>
-              <p>Weekdays excluding recorded company and Pune holidays. Optional holidays are personal.</p>
+              <p>Company working days, excluding recorded company and Pune holidays. Optional holidays are personal.</p>
               {[0,1,2,3].map(i=><p key={i}><b>Phase {i+1}</b> · {plan.days.slice(i*5,i*5+5).map(shortDate).join(', ')}</p>)}
             </details>
             {!!plan.expired.length && <p className="pm-alert">Initial access had expired at preview for {plan.expired.join(', ')}. Ask HR to check sign-in separately. The import leaves passwords unchanged.</p>}

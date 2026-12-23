@@ -6,6 +6,7 @@ import { Container, Card, Table, Button, Modal, Form, Alert, Row, Col, Badge } f
 import axios from 'axios';
 import ProtectedRoute from '../components/ProtectedRoute';
 import { AuthContext } from '../context/authContext';
+import IndianCalendar from '../components/IndianCalendar';
 
 const api = (p) => `${apiBase}${p}`;
 const authHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
@@ -23,6 +24,7 @@ export default function HolidaysPage() {
   const availableLocations = [...new Set([...locations.map(l=>l.name), ...rows.map(r=>r.location),filter.location].filter(Boolean))].sort();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [calendar, setCalendar] = useState(false);
 
 
   const [show, setShow] = useState(false);
@@ -110,7 +112,10 @@ export default function HolidaysPage() {
       <Container className="mt-4">
         <div className="d-flex justify-content-between align-items-center mb-3">
           <h3>Holiday Calendar</h3>
-          {isAdminOrHR && <Button onClick={openNew}>Add Holiday</Button>}
+          {isAdminOrHR && <div className="d-flex gap-2 flex-wrap">
+            <Button variant="outline-primary" onClick={()=>setCalendar(true)}>Indian calendar</Button>
+            <Button onClick={openNew}>Add Holiday</Button>
+          </div>}
         </div>
 
         {error && <Alert variant="danger">{error}</Alert>}
@@ -173,6 +178,8 @@ export default function HolidaysPage() {
             </Table>
           </Card.Body>
         </Card>
+
+        {calendar && <IndianCalendar locations={locations.map(l=>l.name)} onClose={()=>setCalendar(false)} onSaved={load}/>}
 
         <Modal show={show} onHide={()=>setShow(false)} centered>
           <Modal.Header closeButton>

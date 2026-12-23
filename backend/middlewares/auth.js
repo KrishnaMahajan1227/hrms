@@ -5,6 +5,7 @@ const Employee = require('../models/Employee');
 
 const Company = require('../models/Company');
 const { Types } = require('mongoose');
+const { resolveWeeklyOffs } = require('../utils/weeklyOff');
 
 // One round trip. Every protected request still reads current account, workspace
 // and employee linkage. Never cache access decisions or trust JWT role claims.
@@ -16,7 +17,7 @@ async function currentAccount(id) {
       sessionVersion:1, disabled:1, mustChangePassword:1, activationRequired:1, activationExpires:1 } },
     { $lookup: {
       from: Company.collection.name, localField:'tenantId', foreignField:'tenantId',
-      pipeline: [{ $project:{status:1} }], as:'companies'
+      pipeline: [{ $project:{status:1,name:1,weeklyOffs:1} }], as:'companies'
     }},
     { $lookup: {
       from: Employee.collection.name, let:{account:'$_id', company:'$tenantId'},
@@ -52,10 +53,11 @@ const authMiddleware = async (req, res, next) => {
     return res.status(401).json({code:'SESSION_INVALID',message:'Workspace access is unavailable'});
   }
   const [employee] = user.profiles;
+  const weeklyOffs = resolveWeeklyOffs(user.companies[0]);
   delete user.profiles;
   delete user.companies;
   req.user = { ...user, modules:require('../utils/workforce').effectiveModules(user),
-    employeeId:employee?._id || null, location:employee?.location || '' };
+    employeeId:employee?._id || null, location:employee?.location || '', weeklyOffs };
   next();
 };
 

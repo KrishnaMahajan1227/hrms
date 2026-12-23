@@ -1,7 +1,9 @@
 const statuses=['To Do','In Progress','On Hold','In Review','Completed'];
 const priorities=['Low','Medium','High','Urgent'];
 const same=(a,b)=>a!=null&&b!=null&&String(a)===String(b);
-const canManage=(actor,project)=>actor.role==='Admin'||(actor.role==='Manager'&&same(project.ownerUserId,actor._id));
+// Admins and delivery managers run every company project; other managers run their own.
+const managesAll=actor=>actor.role==='Admin'||(actor.role==='Manager'&&actor.duty==='Delivery manager');
+const canManage=(actor,project)=>managesAll(actor)||(actor.role==='Manager'&&same(project.ownerUserId,actor._id));
 const canWork=(actor,task)=>same(actor.employeeId,task.assigneeId);
 function weekOf(date){
  const parts=String(date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -31,4 +33,4 @@ async function requireReassignment(tenantId,employeeId,userId,nextRole,disabled,
  if((disabled||!['Admin','Manager'].includes(nextRole))&&await require('../models/Project').exists({...filter,ownerUserId:userId}).session(session))throw Object.assign(new Error('Transfer active projects to another manager first'),{status:409});
  if(disabled&&await require('../models/ProjectTask').exists({...filter,assigneeId:employeeId,status:{$ne:'Completed'}}).session(session))throw Object.assign(new Error('Reassign open project tasks before disabling the employee'),{status:409});
 }
-module.exports={requireReassignment,statuses,priorities,same,canManage,canWork,weekOf,validateEntries,upsertTaskEntry};
+module.exports={requireReassignment,statuses,priorities,same,managesAll,canManage,canWork,weekOf,validateEntries,upsertTaskEntry};

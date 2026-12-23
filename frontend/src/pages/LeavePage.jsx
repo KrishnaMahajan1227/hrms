@@ -492,7 +492,7 @@ export default function LeavePage() {
                 </Row>
 
                 <Alert variant="info" className="mb-0">
-                  Working days are counted automatically on the server, excluding weekends and configured holidays.
+                  Working days are counted automatically on the server, excluding your company’s weekly offs and configured holidays.
                 </Alert>
               <Form.Group className="mt-3">
                   <Form.Label htmlFor="leave-duration">Duration</Form.Label>

@@ -1,3 +1,5 @@
+const Company = require('../models/Company');
+const { resolveWeeklyOffs } = require('../utils/weeklyOff');
 const { managerScope, fail, dayStart } = require('../utils/workforce');
 const Holiday = require('../models/Holiday');
 const Attendance = require('../models/Attendance');
@@ -205,7 +207,7 @@ async function personalCalendar(req, res) {
       .select('startDate endDate leaveType status isHalfDay halfDaySession reason').sort({ startDate:1 }).lean() : [],
   ]);
   if (!profile) fail(404, 'Employee profile not linked');
-  res.json({ profile, today, records, holidays, leaves });
+  res.json({ profile, today, records, holidays, leaves, weeklyOffs: req.user.weeklyOffs });
 }
 
 // Overnight open punches take precedence, even when a calendar row for today exists.
@@ -227,12 +229,15 @@ const meToday = async (req, res) => {
 const markDaily = async (forDate = new Date()) => {
   const day = normalizeDate(forDate);
 
-  if ([0, 6].includes(day.getDay())) return;
+  // Each company has its own weekly offs.
+  const companies = await Company.find().select('tenantId name weeklyOffs').lean();
+  const offs = new Map(companies.map(c => [c.tenantId, resolveWeeklyOffs(c)]));
   // all employees
   const disabled = await User.distinct('_id', { disabled: true });
   const emps = Employee.find({ userId: { $nin: disabled } }, '_id tenantId location').lean().cursor();
 
   for await (const e of emps) {
+    if ((offs.get(e.tenantId) || resolveWeeklyOffs()).includes(day.getDay())) continue;
     const existing = await Attendance.findOne({ tenantId: e.tenantId, employeeId: e._id, date: day });
     if (existing) continue;
 

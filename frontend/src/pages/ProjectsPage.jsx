@@ -8,6 +8,7 @@ import ProtectedRoute from "../components/ProtectedRoute";
 import "../styles/projects.css";
 import ProjectDialog from "../components/ProjectDialog";
 import MegvicaSetup from "../components/MegvicaSetup";
+import ProjectTimeline from "../components/ProjectTimeline";
 
 const api = apiBase + "/api/projects";
 const states = ["To Do", "In Progress", "On Hold", "In Review", "Completed"];
@@ -26,6 +27,8 @@ const initialProject = {
   name: "",
   description: "",
   priority: "Medium",
+  client: "",
+  status: "Active",
   startDate: today(),
   dueDate: today(),
   memberIds: [],
@@ -44,6 +47,7 @@ function Workspace() {
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState({ projects: [], tasks: [] }),
     [people, setPeople] = useState([]),
+    [managers, setManagers] = useState([]),
     [active, setActive] = useState(params.get("project") || ""),
     [view, setView] = useState("board"),
     [mine, setMine] = useState(
@@ -76,6 +80,11 @@ function Workspace() {
   useEffect(() => {
     const c = new AbortController();
     refresh(c.signal).catch((e) => !c.signal.aborted && setError(err(e)));
+    if (leader)
+      axios
+        .get(api + "/managers", { signal: c.signal })
+        .then((r) => setManagers(r.data))
+        .catch((e) => !c.signal.aborted && setError(err(e)));
     if (leader)
       axios
         .get(api + "/roster", { signal: c.signal })
@@ -212,6 +221,9 @@ function Workspace() {
             startDate: values.startDate,
             dueDate: values.dueDate,
             ownerUserId: values.ownerUserId,
+            client: values.client,
+            status: values.status,
+            shiftTasks: !!values.shiftTasks,
             memberIds: values.memberIds,
             archived: !!values.archived,
           }
@@ -244,6 +256,22 @@ function Workspace() {
         }),
       "Task updated",
     );
+  }
+  async function remove(kind, row) {
+    const count = kind === "project"
+      ? data.tasks.filter((t) => t.projectId === row._id).length
+      : data.tasks.filter((t) => t.parentId === row._id).length;
+    const extra = kind === "project"
+      ? ` and its ${count} task(s)`
+      : count ? ` and its ${count} subtask(s)` : "";
+    if (!window.confirm(
+      `Delete "${row.name || row.title}"${extra}? This cannot be undone. Hours already recorded stay in timesheets.`,
+    )) return;
+    const r = await act(
+      () => axios.delete(api + (kind === "project" ? "/" : "/tasks/") + row._id),
+      kind === "project" ? "Project deleted" : "Task deleted",
+    );
+    if (r) setDetail("");
   }
   const stats = [
     ["Tasks", allTasks.length],
@@ -371,6 +399,7 @@ function Workspace() {
                 <div>
                   <h2>{project.name}</h2>
                   <p>
+                    {project.client ? project.client + " · " : ""}{project.status || "Active"} ·{" "}
                     {project.description || "No description"} · Due{" "}
                     {date(project.dueDate)} · {project.priority}
                   </p>
@@ -382,6 +411,15 @@ function Workspace() {
                   {project.canManage && (
                     <button onClick={() => projectEdit(project)}>
                       Edit project
+                    </button>
+                  )}
+                  {project.canManage && (
+                    <button
+                      className="pm-danger"
+                      disabled={busy}
+                      onClick={() => remove("project", project)}
+                    >
+                      Delete project
                     </button>
                   )}
                   {canManage && (
@@ -401,7 +439,7 @@ function Workspace() {
               </div>
               <div className="pm-toolbar">
                 <div className="pm-toggle">
-                  {["board", "list", "workload"].map((v) => (
+                  {["board", "list", "timeline", "workload"].map((v) => (
                     <button
                       key={v}
                       aria-pressed={view === v}
@@ -411,6 +449,8 @@ function Workspace() {
                         ? "Board"
                         : v === "list"
                           ? "List"
+                          : v === "timeline"
+                            ? "Timeline"
                           : "Workload"}
                     </button>
                   ))}
@@ -527,6 +567,9 @@ function Workspace() {
                   </table>
                   {!tasks.length && <p>No matching tasks.</p>}
                 </div>
+              )}
+              {view === "timeline" && (
+                <ProjectTimeline project={project} tasks={tasks} today={today()} onOpen={setDetail} />
               )}
               {view === "workload" && (
                 <div className="pm-table">
@@ -735,27 +778,43 @@ function Workspace() {
                     )}
                   </>
                 ) : (
-                  user.role === "Admin" &&
-                  field(
-                    "Project manager",
-                    <select
-                      value={form.values.ownerUserId}
-                      onChange={(e) => update("ownerUserId", e.target.value)}
-                    >
-                      <option value={user._id}>Me</option>
-                      {people
-                        .filter(
-                          (p) =>
-                            ["Admin", "Manager"].includes(p.userId?.role) &&
-                            p.userId._id !== user._id,
-                        )
-                        .map((p) => (
-                          <option key={p._id} value={p.userId._id}>
-                            {p.name}
+                  <>
+                    {field(
+                      "Project manager",
+                      <select
+                        value={form.values.ownerUserId}
+                        onChange={(e) => update("ownerUserId", e.target.value)}
+                      >
+                        {!managers.some((m) => m._id === form.values.ownerUserId) && (
+                          <option value={form.values.ownerUserId}>Current manager</option>
+                        )}
+                        {managers.map((m) => (
+                          <option key={m._id} value={m._id}>
+                            {m._id === user._id ? "Me" : m.name + " (" + m.role + ")"}
                           </option>
                         ))}
-                    </select>,
-                  )
+                      </select>,
+                    )}
+                    {field(
+                      "Project status",
+                      <select
+                        value={form.values.status || "Active"}
+                        onChange={(e) => update("status", e.target.value)}
+                      >
+                        {["Planned", "Active", "On Hold", "Completed"].map((s) => (
+                          <option key={s}>{s}</option>
+                        ))}
+                      </select>,
+                    )}
+                    {field(
+                      "Client or department",
+                      <input
+                        maxLength={140}
+                        value={form.values.client || ""}
+                        onChange={(e) => update("client", e.target.value)}
+                      />,
+                    )}
+                  </>
                 )}
               </div>
               {form.kind === "project" && (
@@ -784,6 +843,16 @@ function Workspace() {
                       ))}
                     </div>
                   </fieldset>
+                  {form.id && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!!form.values.shiftTasks}
+                        onChange={(e) => update("shiftTasks", e.target.checked)}
+                      />{" "}
+                      Move open task dates with the new project dates
+                    </label>
+                  )}
                   {form.id && (
                     <label>
                       <input
@@ -880,6 +949,13 @@ function Workspace() {
                       + Subtask
                     </button>
                   )}
+                  <button
+                    className="pm-danger"
+                    disabled={busy}
+                    onClick={() => remove("task", selected)}
+                  >
+                    Delete task
+                  </button>
                 </div>
               )}
               {id(selected.assigneeId) === user.employeeId &&

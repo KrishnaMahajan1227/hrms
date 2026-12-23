@@ -8,8 +8,9 @@ const Sheet=require('../models/Timesheet');
 const Audit=require('../models/AuditLog');
 const {authMiddleware,roleMiddleware}=require('../middlewares/auth');
 const {fail}=require('../utils/workforce');
-const {statuses,priorities,same,canManage,canWork,weekOf,upsertTaskEntry}=require('../utils/projectRules');
+const {statuses,priorities,same,managesAll,canManage,canWork,weekOf,upsertTaskEntry}=require('../utils/projectRules');
 const Id=mongoose.Types.ObjectId;
+const projectStates=['Planned','Active','On Hold','Completed'];
 router.use(authMiddleware,roleMiddleware(['Admin','HR','Manager','Employee']));
 const leaders=roleMiddleware(['Admin','Manager']);
 const megvica=require('../imports/megvica');
@@ -20,9 +21,29 @@ const validId=v=>{if(!mongoose.isValidObjectId(v))fail(400,'Invalid record');ret
 const pick=(v,options)=>{if(!options.includes(v))fail(400,'Choose a valid option');return v;};
 const num=(v,min,max)=>{if(v===''||v===null||!Number.isFinite(Number(v))||Number(v)<min||Number(v)>max)fail(400,'Enter a valid number');return Number(v);};
 const audit=(u,action,details,session)=>Audit.create([{tenantId:u.tenantId,userId:u._id,action,details}],{session});
+// Deleting work never deletes recorded time. Entries with hours keep their saved project and
+// task names; only empty rows in unlocked weeks are cleared.
+async function removeTasks(tenantId,tasks,session){
+ const ids=new Set(tasks.map(t=>String(t._id)));
+ if(!ids.size)return 0;
+ const sheets=await Sheet.find({tenantId,'entries.taskId':{$in:[...ids]}}).session(session);
+ let hours=0;
+ for(const sheet of sheets){
+  const linked=e=>e.taskId&&ids.has(String(e.taskId));
+  hours+=sheet.entries.reduce((sum,e)=>sum+(linked(e)?e.hours||0:0),0);
+  if(!['Draft','Rejected'].includes(sheet.status))continue;
+  const keep=sheet.entries.filter(e=>!linked(e)||e.hours>0);
+  if(keep.length===sheet.entries.length)continue;
+  if(!keep.length&&sheet.status==='Draft')await sheet.deleteOne({session});
+  else{sheet.entries=keep;await sheet.save({session});}
+ }
+ await Task.deleteMany({tenantId,_id:{$in:[...ids]}},{session});
+ return hours;
+}
+const removed=tasks=>tasks.map(t=>({taskId:t._id,title:t.title,assigneeId:t.assigneeId,status:t.status}));
 async function roster(u){
  const filter={tenantId:u.tenantId};
- if(u.role==='Manager'){const projects=await Project.find({tenantId:u.tenantId,ownerUserId:u._id,archived:false}).select('memberIds').lean();filter.$or=[{managerUserId:u._id},{_id:u.employeeId},{_id:{$in:projects.flatMap(p=>p.memberIds)}}];}
+ if(u.role==='Manager'&&!managesAll(u)){const projects=await Project.find({tenantId:u.tenantId,ownerUserId:u._id,archived:false}).select('memberIds').lean();filter.$or=[{managerUserId:u._id},{_id:u.employeeId},{_id:{$in:projects.flatMap(p=>p.memberIds)}}];}
  if(!['Admin','Manager'].includes(u.role))filter._id=u.employeeId;
  const people=await Employee.find(filter).select('name department designation userId').populate({path:'userId',select:'role disabled name',match:{tenantId:u.tenantId}}).lean();
  return people.filter(p=>p.userId&&!p.userId.disabled);
@@ -33,20 +54,22 @@ async function projectInput(u,b,existing){
  const people=await roster(u);
  if(!Array.isArray(b.memberIds)||b.memberIds.length>500)fail(400,'Choose team members');
  const members=[...new Set(b.memberIds.map(v=>String(validId(v))))];
- if(members.some(id=>!people.some(p=>same(p._id,id))))fail(400,'Select active members from your team');
+ if(members.some(id=>!people.some(p=>same(p._id,id))&&!existing?.memberIds.some(m=>same(m,id))))fail(400,'Select active members from your team');
  let ownerUserId=existing?.ownerUserId||u._id;
- if(u.role==='Admin'&&b.ownerUserId){
+ if(b.ownerUserId&&!same(b.ownerUserId,ownerUserId)){
   validId(b.ownerUserId);
   if(!await User.exists({_id:b.ownerUserId,tenantId:u.tenantId,role:{$in:['Manager','Admin']},disabled:{$ne:true}}))fail(400,'Choose an active project manager');
   ownerUserId=b.ownerUserId;
  }
  const startDate=date(b.startDate),dueDate=date(b.dueDate);if(startDate>dueDate)fail(400,'Deadline must be on or after start date');
- return {name:text(b.name,140,true),description:text(b.description||'',4000),priority:pick(b.priority||'Medium',priorities),startDate,dueDate,ownerUserId,memberIds:members};
+ return {client:text(b.client??existing?.client??'',140),status:pick(b.status||existing?.status||'Active',projectStates),name:text(b.name,140,true),description:text(b.description||'',4000),priority:pick(b.priority||'Medium',priorities),startDate,dueDate,ownerUserId,memberIds:members};
 }
 router.get('/roster',leaders,async(req,res)=>res.json(await roster(req.user)));
+// Who a project can be handed to.
+router.get('/managers',leaders,async(req,res)=>res.json(await User.find({tenantId:req.user.tenantId,role:{$in:['Manager','Admin']},disabled:{$ne:true}}).select('name role').sort({name:1}).lean()));
 router.get('/', async (req,res)=>{
   const u = req.user, base = {tenantId:u.tenantId};
-  const companyView = ['Admin','HR'].includes(u.role);
+  const companyView = u.role === 'HR' || managesAll(u);
   const filter = {...base};
   if (!companyView) {
     filter.$or = [{ownerUserId:u._id}];
@@ -111,14 +134,63 @@ router.post('/',leaders,async(req,res)=>{
  const u=req.user,fields=await projectInput(u,req.body);
  const row=await Project.create({tenantId:u.tenantId,...fields});await audit(u,'created project',{projectId:row._id});res.status(201).json(row);
 });
+// Moves open tasks with the project start date, then keeps them inside the new range.
+function reschedule(task,oldStart,start,due){
+ const move=+start-+oldStart;
+ const within=value=>new Date(Math.min(+due,Math.max(+start,+value+move)));
+ const startDate=within(task.startDate),dueDate=within(task.dueDate);
+ if(+startDate===+task.startDate&&+dueDate===+task.dueDate)return false;
+ Object.assign(task,{startDate,dueDate,plannedDates:undefined,historyOnly:undefined});
+ return true;
+}
 router.put('/:id',leaders,async(req,res)=>{
- const u=req.user,p=await projectFor(u,req.params.id);if(!canManage(u,p))fail(403,'Project access denied');
- const fields=await projectInput(u,req.body,p);
- const tasks=await Task.find({tenantId:u.tenantId,projectId:p._id,archived:false,status:{$ne:'Completed'}}).select('assigneeId startDate dueDate').lean();
- if(tasks.some(t=>!fields.memberIds.some(id=>same(id,t.assigneeId))))fail(409,'Reassign open tasks before removing team members');
- if(tasks.some(t=>t.startDate<fields.startDate||t.dueDate>fields.dueDate))fail(409,'Adjust open task dates before changing project dates');
- Object.assign(p,fields);if(typeof req.body.archived==='boolean'){if(req.body.archived&&tasks.length)fail(409,'Complete open tasks before archiving');p.archived=req.body.archived;}
- await p.save();await audit(u,'updated project',{projectId:p._id});res.json(p);
+ const u=req.user,current=await projectFor(u,req.params.id);if(!canManage(u,current))fail(403,'Project access denied');
+ const fields=await projectInput(u,req.body,current);
+ const result=await mongoose.connection.transaction(async session=>{
+  const p=await Project.findOne({_id:current._id,tenantId:u.tenantId}).session(session);
+  if(!p||!canManage(u,p))fail(409,'Project changed. Reload and try again.');
+  const tasks=await Task.find({tenantId:u.tenantId,projectId:p._id,archived:false,status:{$ne:'Completed'}}).session(session);
+  if(tasks.some(t=>!fields.memberIds.some(id=>same(id,t.assigneeId))))fail(409,'Reassign open tasks before removing team members');
+  const moved=req.body.shiftTasks===true?tasks.filter(t=>reschedule(t,p.startDate,fields.startDate,fields.dueDate)):[];
+  if(tasks.some(t=>t.startDate<fields.startDate||t.dueDate>fields.dueDate))fail(409,'Some open tasks fall outside these dates. Tick "Move open task dates" or adjust them first.');
+  if(fields.status==='Completed'&&tasks.length)fail(409,'Complete open tasks before completing the project');
+  const before={name:p.name,status:p.status,startDate:p.startDate,dueDate:p.dueDate,ownerUserId:p.ownerUserId};
+  Object.assign(p,fields);if(typeof req.body.archived==='boolean'){if(req.body.archived&&tasks.length)fail(409,'Complete open tasks before archiving');p.archived=req.body.archived;}
+  for(const task of moved){await task.save({session});await audit(u,'updated project task',{taskId:task._id,startDate:task.startDate,dueDate:task.dueDate},session);}
+  await p.save({session});await audit(u,'updated project',{projectId:p._id,before,movedTasks:moved.length},session);
+  return p;
+ });
+ res.json(result);
+});
+router.delete('/:id',leaders,async(req,res)=>{
+ const u=req.user;
+ const result=await mongoose.connection.transaction(async session=>{
+  const p=await Project.findOne({_id:validId(req.params.id),tenantId:u.tenantId}).session(session);
+  if(!p)fail(404,'Project not found');
+  if(!canManage(u,p))fail(403,'Project access denied');
+  const tasks=await Task.find({tenantId:u.tenantId,projectId:p._id}).select('title assigneeId status').session(session).lean();
+  const loggedHours=await removeTasks(u.tenantId,tasks,session);
+  await p.deleteOne({session});
+  await audit(u,'deleted project',{projectId:p._id,name:p.name,tasks:removed(tasks),loggedHours},session);
+  return {tasks:tasks.length,loggedHours};
+ });
+ res.json(result);
+});
+router.delete('/tasks/:id',leaders,async(req,res)=>{
+ const u=req.user;
+ const result=await mongoose.connection.transaction(async session=>{
+  const task=await Task.findOne({_id:validId(req.params.id),tenantId:u.tenantId}).session(session);
+  if(!task)fail(404,'Task not found');
+  const project=await Project.findOne({_id:task.projectId,tenantId:u.tenantId}).session(session);
+  if(!project||!canManage(u,project))fail(403,'Project access denied');
+  if(project.archived)fail(409,'Restore the archived project before deleting its tasks');
+  const children=await Task.find({tenantId:u.tenantId,parentId:task._id}).select('title assigneeId status').session(session).lean();
+  const tasks=[task,...children];
+  const loggedHours=await removeTasks(u.tenantId,tasks,session);
+  await audit(u,'deleted project task',{projectId:project._id,taskId:task._id,tasks:removed(tasks),loggedHours},session);
+  return {tasks:tasks.length,loggedHours};
+ });
+ res.json(result);
 });
 async function taskInput(u,b,p,existing){
  const assigneeId=validId(b.assigneeId);
