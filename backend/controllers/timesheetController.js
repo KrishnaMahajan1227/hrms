@@ -5,6 +5,9 @@ const Timesheet = require('../models/Timesheet');
 const Employee = require('../models/Employee');
 const AuditLog = require('../models/AuditLog');
 const Task = require('../models/ProjectTask');
+const Leave = require('../models/Leave');
+const Holiday = require('../models/Holiday');
+const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const Unlock = require('../models/TimesheetUnlock');
 const Notification = require('../models/Notification');
 const { same, weekOf } = require('../utils/projectRules');
@@ -70,12 +73,36 @@ const saveDay = async (req, res) => {
   }
 };
 
+// Working days in the last week with no time, so they can be regularised.
+async function missedDays(u) {
+  const { tenantId, employeeId } = u;
+  const days = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(today()) - (i + 1) * 86400000).toISOString().slice(0, 10));
+  const local = v => new Date(v).toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata' });
+  const from = new Date(Date.parse(days[6]) - 86400000), to = new Date(Date.parse(today()));
+  const [employee, offs, holidays, leaves, sheets] = await Promise.all([
+    Employee.findOne({ _id: employeeId, tenantId }).lean(),
+    companyWeeklyOffs(tenantId),
+    Holiday.find({ tenantId, isOptional: { $ne: true }, date: { $gte: from, $lte: to } }).lean(),
+    Leave.find({ tenantId, employeeId, status: 'Manager_Approved', leaveType: { $nin: ['wfh', 'on-duty'] }, isHalfDay: { $ne: true }, endDate: { $gte: from }, startDate: { $lte: to } }).lean(),
+    Timesheet.find({ tenantId, employeeId, weekStart: { $in: [...new Set(days.map(d => +weekOf(d).weekStart))].map(t => new Date(t)) } }).lean(),
+  ]);
+  const joined = employee?._id.getTimestamp(); // no reminders for days before the profile existed
+  return days.filter(d => {
+    const { weekStart, day } = weekOf(d);
+    if (joined && d < local(joined)) return false;
+    if (offs.includes(new Date(d + 'T12:00:00Z').getUTCDay())) return false;
+    if (holidays.some(h => local(h.date) === d && (!h.location || h.location === employee?.location))) return false;
+    if (leaves.some(l => d >= local(l.startDate) && d <= local(l.endDate))) return false;
+    return !sheets.some(s => +s.weekStart === +weekStart && s.entries.some(e => e.day === day && e.hours > 0));
+  }).reverse();
+}
+
 // ---------- Change requests for locked days ----------
 const openDays = async (req, res) => {
   const u = req.user;
   const requests = u.employeeId ? await Unlock.find({ tenantId: u.tenantId, employeeId: u.employeeId }).sort({ createdAt: -1 }).limit(20).lean() : [];
   const unlocked = requests.filter(r => r.status === 'Approved' && r.openUntil > new Date()).flatMap(r => r.dates);
-  res.json({ today: today(), unlocked, requests });
+  res.json({ today: today(), unlocked, requests, missed: u.employeeId ? await missedDays(u) : [] });
 };
 
 const requestChange = async (req, res) => {

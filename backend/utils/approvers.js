@@ -8,7 +8,7 @@ async function approvalScope(u) {
   let ids = await Employee.distinct('_id', { tenantId: u.tenantId, managerUserId: u._id });
   if (u.role === 'Admin') {
     const managers = await User.distinct('_id', activeReviewers(u.tenantId));
-    ids = ids.concat(await Employee.distinct('_id', { tenantId: u.tenantId, managerUserId: { $nin: managers } }));
+    ids = ids.concat(await Employee.distinct('_id', { tenantId: u.tenantId, $or: [{ managerUserId: { $nin: managers } }, { $expr: { $eq: ['$managerUserId', '$userId'] } }] }));
   }
   return [{ employeeId: { $in: ids } }, { employeeId: { $ne: u.employeeId } }];
 }

@@ -72,6 +72,8 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     await call(hr.token,'PUT','/timesheets/requests/'+request._id,{status:'Approved'},409);
     assert.equal((await call(manager.token,'GET','/timesheets/requests')).length,1);
     await call(manager.token,'PUT','/timesheets/requests/'+request._id,{status:'Approved'});
+    const access = await call(employee.token,'GET','/timesheets/open');
+    assert(access.unlocked.includes(past) && Array.isArray(access.missed));
     await call(employee.token,'PUT','/timesheets/day',{date:past,entries:[row('09:00','10:00')]});
   });
   await t.test('manager leave decision charges exactly once', async () => {

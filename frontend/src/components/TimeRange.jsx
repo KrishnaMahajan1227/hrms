@@ -1,42 +1,53 @@
 import { useState } from "react";
-import { duration, hoursBetween } from "./time";
+import { duration, fromMinutes, hoursBetween, parseTime, timeLabel, toMinutes } from "./time";
 import "../styles/TimesheetPage.css";
 
-// Hour, minute and AM/PM pickers. The value stays "" until an hour is chosen.
-function TimeSelect({ label, value, onChange, required, disabled }) {
-  const [h, m] = value ? value.split(":").map(Number) : [null, 0];
-  const [half, setHalf] = useState(label === "From" ? "AM" : "PM");
-  const period = h === null ? half : h < 12 ? "AM" : "PM";
-  const hour = h === null ? "" : h % 12 || 12;
-  const build = (nh, nm, p) => nh === "" ? "" : `${String((Number(nh) % 12) + (p === "PM" ? 12 : 0)).padStart(2, "0")}:${String(nm).padStart(2, "0")}`;
-  const minutes = [...new Set([...Array.from({ length: 12 }, (_, i) => i * 5), m])].sort((a, b) => a - b);
+// One box per time: type it, or pick from the list.
+export function TimeBox({ label, value, after, onChange, required, placeholder }) {
+  const [draft, setDraft] = useState(null);
+  const first = after ? toMinutes(after) + 15 : 0;
+  const options = [];
+  for (let m = first; m <= (after ? 1440 : 1425); m += 15) options.push(fromMinutes(m));
+  const invalid = draft !== null && draft !== "" && !parseTime(draft, after);
+  const pick = (v) => { onChange(v); setDraft(null); document.activeElement?.blur(); };
+  const scrollToStart = (node) => {
+    const target = node?.querySelector(`[data-t="${value || (after ? "" : "09:00")}"]`);
+    if (target) node.scrollTop = target.offsetTop - 6;
+  };
   return (
-    <fieldset className="tm" disabled={disabled}>
-      <legend>{label}</legend>
-      <select aria-label={label + " hour"} required={required} value={hour} onChange={(e) => onChange(build(e.target.value, m, period))}>
-        <option value="">Hr</option>
-        {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((x) => <option key={x} value={x}>{x}</option>)}
-      </select>
-      <select aria-label={label + " minute"} value={m} onChange={(e) => onChange(build(hour, e.target.value, period))} disabled={hour === ""}>
-        {minutes.map((x) => <option key={x} value={x}>{String(x).padStart(2, "0")}</option>)}
-      </select>
-      <select aria-label={label + " AM or PM"} value={period} onChange={(e) => { setHalf(e.target.value); onChange(build(hour, m, e.target.value)); }}>
-        <option>AM</option>
-        <option>PM</option>
-      </select>
-    </fieldset>
+    <label className="tm">
+      <span>{label}</span>
+      <input
+        value={draft ?? timeLabel(value)} placeholder={placeholder} required={required} autoComplete="off" aria-invalid={invalid}
+        ref={(el) => el?.setCustomValidity(invalid ? "Type a time like 10:00 AM" : "")}
+        onFocus={(e) => { setDraft(timeLabel(value)); e.target.select(); }}
+        onChange={(e) => { setDraft(e.target.value); onChange(parseTime(e.target.value, after)); }}
+        onBlur={() => setDraft((d) => (d && !parseTime(d, after) ? d : null))}
+        onKeyDown={(e) => { if (e.key === "Enter" && invalid) e.preventDefault(); }}
+      />
+      <span className="tm-list" ref={scrollToStart}>
+        {options.map((t) => (
+          <button type="button" tabIndex={-1} key={t} data-t={t} className={t === value ? "on" : ""}
+            onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); pick(t); }}>
+            {timeLabel(t)}{after && <small>{duration(hoursBetween(after, t))}</small>}
+          </button>
+        ))}
+      </span>
+    </label>
   );
 }
 
-export default function TimeRange({ start, end, onChange, required, disabled }) {
+export default function TimeRange({ start, end, onChange, required }) {
   const hours = hoursBetween(start, end);
+  const bad = start && end && !hours;
   return (
     <div className="tm-range">
-      <TimeSelect label="From" value={start} required={required} disabled={disabled} onChange={(v) => onChange(v, end)} />
-      <TimeSelect label="To" value={end} required={required} disabled={disabled} onChange={(v) => onChange(start, v)} />
-      <output className={start && end && !hours ? "tm-total bad" : "tm-total"}>
-        {start && end && !hours ? "End must be after start" : duration(hours)}
-      </output>
+      <TimeBox label="Start time" placeholder="10:00 AM" value={start} required={required} onChange={(v) => onChange(v, end)} />
+      <TimeBox label="End time" placeholder="7:00 PM" value={end} after={start} required={required} onChange={(v) => onChange(start, v)} />
+      <div className="tm">
+        <span>Duration</span>
+        <output className={bad ? "tm-total bad" : "tm-total"}>{bad ? "Check end time" : duration(hours)}</output>
+      </div>
     </div>
   );
 }

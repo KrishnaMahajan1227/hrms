@@ -1,13 +1,13 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { ChevronLeft, ChevronRight, Lock, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, Pencil, Trash2 } from 'lucide-react';
 import { apiBase } from '../api';
 import { AuthContext } from '../context/authContext';
 import ProtectedRoute from '../components/ProtectedRoute';
 import ProjectDialog from '../components/ProjectDialog';
 import StaffProfile from '../components/StaffProfile';
-import TimeRange from '../components/TimeRange';
+import { TimeBox } from '../components/TimeRange';
 import useQuietRefresh from '../components/useQuietRefresh';
 import { duration, hoursBetween, timeLabel } from '../components/time';
 import '../styles/TimesheetPage.css';
@@ -23,23 +23,93 @@ const sum = (rows) => rows.reduce((t, r) => t + Number(r.hours || 0), 0);
 const dayRows = (sheet, date) => (sheet?.entries || [])
   .filter((e) => e.day === dayIndex(date) && (e.hours > 0 || e.task || e.notes))
   .sort((a, b) => (a.start || '').localeCompare(b.start || ''));
-let nextKey = 0;
-const withKey = (row) => ({ ...row, key: ++nextKey, other: !row.taskId && Boolean(row.task) });
-const billed = (rows) => rows.some((r) => r.billedHours != null) ? ', billable ' + duration(rows.reduce((t, r) => t + (r.billedHours || 0), 0)) : '';
+const billed = (rows) => rows.some((r) => r.billedHours != null) ? 'Billable ' + duration(rows.reduce((t, r) => t + (r.billedHours || 0), 0)) : '';
+// project: null means "not chosen yet", so it is filled in for the person.
+const blank = (start = '') => ({ start, end: '', taskId: '', task: '', project: null, notes: '', other: false });
+const OTHER = '__other';
+const short = (date) => new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const same = (a, b) => a && b && a.start === b.start && a.taskId === b.taskId && a.task === b.task && a.hours === b.hours;
 
-function Entries({ rows }) {
-  return rows.map((r, i) => (
-    <div className="td-line" key={i}>
-      <b>{r.start ? timeLabel(r.start) + ' to ' + timeLabel(r.end) : 'No time given'}</b>
-      <span>{[r.project, r.task].filter(Boolean).join(': ')}{r.notes && <small>{r.notes}</small>}</span>
-      <b>{duration(r.hours)}</b>
-    </div>
-  ));
+function EntryRow({ form, set, tasks, fallback, busy, editing, cancel, submit }) {
+  const project = form.project ?? fallback;
+  const list = tasks.filter((t) => t.project === project);
+  const taskId = form.taskId || (!form.other && !form.task && list.length === 1 ? list[0]._id : '');
+  const chosen = tasks.find((t) => t._id === taskId);
+  const other = form.other || project === '';
+  const projects = [...new Set([...tasks.map((t) => t.project), ...(project ? [project] : [])])];
+  const hours = hoursBetween(form.start, form.end);
+  const send = (e) => {
+    e.preventDefault();
+    submit({ start: form.start, end: form.end, notes: form.notes, hours, project,
+      taskId: other ? '' : taskId, task: other ? form.task : chosen?.title || form.task });
+  };
+  return (
+    <form className="td-row td-input" onSubmit={send}>
+      <label className="td-cell"><span>Project</span>
+        <select value={project || OTHER} onChange={(e) => set({ project: e.target.value === OTHER ? '' : e.target.value, taskId: '', task: '', other: e.target.value === OTHER })}>
+          {projects.map((p) => <option key={p}>{p}</option>)}
+          <option value={OTHER}>Other work</option>
+        </select>
+      </label>
+      <div className="td-cell"><span>Task</span>
+        {project !== '' && (
+          <select aria-label="Task" required value={other ? OTHER : taskId}
+            onChange={(e) => set(e.target.value === OTHER ? { project, other: true, taskId: '', task: '' } : { project, other: false, taskId: e.target.value, task: tasks.find((t) => t._id === e.target.value)?.title || '' })}>
+            <option value="">Choose a task</option>
+            {taskId && !list.some((t) => t._id === taskId) && <option value={taskId}>{form.task}</option>}
+            {list.map((t) => <option key={t._id} value={t._id}>{t.title}</option>)}
+            <option value={OTHER}>Not in the list (type it)</option>
+          </select>
+        )}
+        {other && <input aria-label="Work name" required maxLength={160} placeholder="What did you work on?" value={form.task} onChange={(e) => set({ project, task: e.target.value })} />}
+      </div>
+      <TimeBox label="Start" placeholder="10:00 AM" required value={form.start} onChange={(start) => set({ start })} />
+      <TimeBox label="End" placeholder="7:00 PM" required value={form.end} after={form.start} onChange={(end) => set({ end })} />
+      <div className="td-cell"><span>Hours</span><output>{form.start && form.end && !hours ? 'Check end' : duration(hours)}</output></div>
+      <div className="td-acts">
+        <button className="td-primary" disabled={busy}>{editing ? 'Save' : 'Add'}</button>
+        {editing && <button type="button" onClick={cancel}>Cancel</button>}
+      </div>
+      <input className="td-note" aria-label="Notes" maxLength={2000} placeholder="Notes (optional)" value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
+    </form>
+  );
 }
 
-function RequestDialog({ date, today, close, done }) {
+function Entries({ rows }) {
+  return (
+    <ul className="td-list">
+      {rows.map((r, i) => (
+        <li key={i}>
+          <div className="td-when"><b>{r.start ? timeLabel(r.start) : 'No time'}</b>{r.start && <small>to {timeLabel(r.end)}</small>}</div>
+          <div className="td-what"><b>{r.task || 'Work'}</b><small>{[r.project, r.notes].filter(Boolean).join(' · ')}</small></div>
+          <strong>{duration(r.hours)}</strong>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SavedRow({ r, edit, remove, busy }) {
+  return (
+    <div className="td-row">
+      <div className="td-cell"><span>Project</span>{r.project || 'Other work'}</div>
+      <div className="td-cell"><span>Task</span><b>{r.task || 'Work'}</b>{r.notes && <small>{r.notes}</small>}</div>
+      <div className="td-cell"><span>Start</span>{r.start ? timeLabel(r.start) : 'Not given'}</div>
+      <div className="td-cell"><span>End</span>{r.end ? timeLabel(r.end) : 'Not given'}</div>
+      <div className="td-cell"><span>Hours</span><b>{duration(r.hours)}</b></div>
+      {edit && (
+        <div className="td-acts">
+          <button type="button" disabled={busy} aria-label={'Edit ' + r.task} title="Edit" onClick={() => edit(r)}><Pencil size={16} /></button>
+          <button type="button" disabled={busy} aria-label={'Delete ' + r.task} title="Delete" onClick={() => remove(r)}><Trash2 size={16} /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RequestDialog({ date, initial, today, close, done }) {
   const past = date < today ? date : move(today, -1);
-  const [dates, setDates] = useState([past]);
+  const [dates, setDates] = useState(initial.length ? initial : [past]);
   const [extra, setExtra] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -59,7 +129,7 @@ function RequestDialog({ date, today, close, done }) {
   return (
     <ProjectDialog close={close} preventClose={busy}>
       <form className="pm-modal" onSubmit={send}>
-        <header><h2 id="project-dialog-title">Request changes</h2><button type="button" onClick={close} aria-label="Close">×</button></header>
+        <header><h2 id="project-dialog-title">Regularise timesheet</h2><button type="button" onClick={close} aria-label="Close">×</button></header>
         <div className="pm-form-body">
           {error && <p className="pm-alert" role="alert">{error}</p>}
           <label className="pm-field"><span>Add another day</span>
@@ -88,10 +158,12 @@ function Workspace() {
   const mine = !canReview || params.get('view') === 'mine';
   const [date, setDate] = useState(() => iso(new Date()));
   const [data, setData] = useState(null);
-  const [rows, setRows] = useState([]);
-  const [dirty, setDirty] = useState(false);
+  const [form, setForm] = useState(blank());
+  const [editing, setEditing] = useState(null);
+  const [stored, remember] = useState(() => { try { return localStorage.getItem('ts-project') || ''; } catch { return ''; } });
+  const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -103,51 +175,79 @@ function Workspace() {
       get(url, { weekStart, employeeId: mine ? user.employeeId : undefined }),
       get(url + '/open'),
       mine ? get(apiBase + '/api/projects/my-tasks') : [],
-      mine ? [] : get(url + '/requests'),
+      canReview ? get(url + '/requests') : [],
     ]);
     if (signal?.aborted) return;
     setData({ date, mine, sheets, access, tasks, requests });
-    if (mine) setRows(dayRows(sheets[0], date).map(withKey));
-  }, [date, mine, user.employeeId]);
+    // Start the next entry where the last one ended, unless something is already typed.
+    const last = mine ? dayRows(sheets[0], date).at(-1)?.end : '';
+    setForm((f) => (f.start || f.task ? f : blank(last === '00:00' ? '' : last || '')));
+  }, [date, mine, canReview, user.employeeId]);
   useEffect(() => {
     const c = new AbortController();
     setError('');
-    setDirty(false);
+    setEditing(null);
+    setForm(blank());
     load(c.signal).catch((e) => !c.signal.aborted && setError(message(e)));
     return () => c.abort();
   }, [load]);
-  useQuietRefresh(() => load().catch(() => {}), !dirty && !busy && !asking);
+  useQuietRefresh(() => load().catch(() => {}), !editing && !busy && !asking);
 
   const ready = data?.date === date && data?.mine === mine;
   const today = data?.access.today || iso(new Date());
   const unlocked = data?.access.unlocked.includes(date);
   const open = ready && (date === today || unlocked);
-  const leave = () => !dirty || window.confirm('Discard unsaved changes?');
-  const go = (value) => { if (value && value <= today && leave()) { setDate(value); setNotice(''); } };
-  const change = (next) => { setRows(next); setDirty(true); setNotice(''); };
-  const patch = (key, values) => change(rows.map((r) => (r.key === key ? { ...r, ...values } : r)));
-  const total = rows.reduce((t, r) => t + (r.start || r.end ? hoursBetween(r.start, r.end) : Number(r.hours || 0)), 0);
+  const rows = ready && mine ? dayRows(data.sheets[0], date) : [];
+  const go = (value) => { if (value && value <= today) { setDate(value); setNotice(''); } };
+  const set = (values) => { setForm((f) => ({ ...f, ...values })); setNotice(''); };
   const tasks = (data?.tasks || []).filter((t) => t.status !== 'Completed' &&
     (!(t.historyOnly || t.plannedDates?.length) || (date >= t.startDate.slice(0, 10) && date <= t.dueDate.slice(0, 10))));
+
+  const names = tasks.map((t) => t.project);
+  const fallback = [rows.at(-1)?.project, stored].find((p) => names.includes(p)) || names[0] || '';
+  const pending = data?.requests || [];
+  const waiting = (data?.access.requests || []).filter((r) => r.status === 'Pending').flatMap((r) => r.dates);
+  const opened = data?.access.unlocked || [];
+  const missed = (data?.access.missed || []).filter((d) => !waiting.includes(d) && !opened.includes(d));
+  const inputRow = <EntryRow key={round} form={form} set={set} tasks={tasks} fallback={fallback} busy={busy} editing={editing} cancel={() => reset(rows)} submit={submit} />;
 
   async function run(fn, done) {
     setBusy(true);
     setError('');
     setNotice('');
+    let ok = false;
     try {
       await fn();
-      setDirty(false);
+      ok = true;
       await load();
       setNotice(done);
     } catch (e) {
       setError(message(e));
     }
     setBusy(false);
+    return ok;
   }
-  const save = (e) => {
-    e.preventDefault();
-    run(() => axios.put(url + '/day', { date, revision: data.sheets[0]?.updatedAt || '', entries: rows }), 'Saved. Total ' + duration(total) + '.');
+  // Every add, edit and delete is saved straight away.
+  const store = (entries, done) => run(() => axios.put(url + '/day', { date, revision: data.sheets[0]?.updatedAt || '', entries }), done);
+  const reset = (list) => { const last = list.at(-1)?.end; setEditing(null); setForm(blank(last && last !== '00:00' ? last : '')); setRound((n) => n + 1); };
+  async function submit(entry) {
+    if (!entry.hours) { setError('Enter a start time and a later end time.'); return; }
+    const next = [...rows.filter((r) => !same(r, editing)), entry].sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+    if (!await store(next, editing ? 'Entry updated.' : 'Entry added.')) return;
+    remember(entry.project);
+    try { localStorage.setItem('ts-project', entry.project); } catch { /* the default simply is not remembered */ }
+    reset(next);
+  }
+  const edit = (r) => {
+    setEditing(r);
+    setForm({ ...blank(), ...r, start: r.start || '', end: r.end || '', taskId: r.taskId || '', project: r.project || '', notes: r.notes || '', other: !r.taskId });
+    setRound((n) => n + 1);
   };
+  async function remove(r) {
+    if (!window.confirm('Delete this time entry?')) return;
+    const next = rows.filter((x) => x !== r);
+    if (await store(next, 'Entry deleted.')) reset(next);
+  }
   function decide(id, status) {
     const decisionNote = status === 'Rejected' ? window.prompt('Reason for rejection') : '';
     if (status === 'Rejected' && !decisionNote?.trim()) return;
@@ -160,25 +260,26 @@ function Workspace() {
 
   return (
     <section className="ts-pro td">
-      <header className="ts-heading">
-        <div>
-          <h1>{mine ? 'My timesheet' : 'Team timesheets'}</h1>
-          <p>{mine ? 'Add your start and end time. Each day stays open until midnight.' : 'See what your team did on a day.'}</p>
-        </div>
+      <header className="td-head">
+        <h1>{mine ? 'My timesheet' : 'Team timesheets'}</h1>
         {canReview && (
           <div className="ts-tabs" aria-label="Timesheet view">
             {[[false, 'Team'], [true, 'Mine']].map(([own, label]) => (
-              <button key={label} aria-pressed={mine === own} onClick={() => leave() && setParams(own ? { view: 'mine' } : {}, { replace: true })}>{label}</button>
+              <button key={label} aria-pressed={mine === own} onClick={() => setParams(own ? { view: 'mine' } : {}, { replace: true })}>{label}</button>
             ))}
           </div>
         )}
       </header>
       <div className="td-nav">
         <button aria-label="Previous day" onClick={() => go(move(date, -1))}><ChevronLeft size={18} /></button>
-        <input type="date" aria-label="Date" max={today} value={date} onChange={(e) => go(e.target.value)} />
+        <div>
+          <strong>{date === today ? 'Today' : nice(date).split(',')[0]}</strong>
+          <input type="date" aria-label="Date" max={today} value={date} onChange={(e) => go(e.target.value)} />
+        </div>
         <button aria-label="Next day" disabled={date >= today} onClick={() => go(move(date, 1))}><ChevronRight size={18} /></button>
-        <button disabled={date === today} onClick={() => go(today)}>Today</button>
-        <strong>{nice(date)}</strong>
+        {date !== today && <button onClick={() => go(today)}>Go to today</button>}
+        {ready && mine && <span className={open ? 'td-pill open' : 'td-pill'}>{!open ? <><Lock size={13} /> Locked</> : unlocked ? 'Opened by approval' : 'Open till 11:59 PM'}</span>}
+        {mine && <button className="td-regular" onClick={() => setAsking([])}>Regularise past days</button>}
       </div>
       {error && <p className="ts-feedback ts-error" role="alert">{error}</p>}
       {notice && <p className="ts-feedback" role="status">{notice}</p>}
@@ -186,50 +287,39 @@ function Workspace() {
 
       {ready && mine && (
         <>
-          <div className={open ? 'td-state open' : 'td-state'}>
-            <span>{!open ? <><Lock size={15} /> This day is locked.</> : unlocked ? 'Opened by your manager’s approval.' : 'Open for entry until 11:59 PM today.'}</span>
-            <button type="button" onClick={() => setAsking(true)}>Request changes to past days</button>
-          </div>
-          {open ? (
-            <form onSubmit={save}>
-              {rows.map((row) => {
-                const known = tasks.some((t) => t._id === row.taskId);
-                return (
-                  <div className="td-card" key={row.key}>
-                    <TimeRange start={row.start || ''} end={row.end || ''} required={!row.hours || Boolean(row.start)}
-                      onChange={(start, end) => patch(row.key, { start, end })} />
-                    <div className="td-work">
-                      <select aria-label="Task" required value={row.other ? 'other' : row.taskId || ''} onChange={(e) => {
-                        const t = tasks.find((x) => x._id === e.target.value);
-                        patch(row.key, { other: e.target.value === 'other', taskId: t?._id, task: t?.title || '', project: t?.project || '' });
-                      }}>
-                        <option value="">Choose a task</option>
-                        {row.taskId && !known && <option value={row.taskId}>{row.task}</option>}
-                        {tasks.map((t) => <option key={t._id} value={t._id}>{t.project}: {t.title}</option>)}
-                        <option value="other">Other work (type it)</option>
-                      </select>
-                      {row.other && <input aria-label="What did you work on?" placeholder="What did you work on?" required maxLength={160} value={row.task} onChange={(e) => patch(row.key, { task: e.target.value })} />}
-                      <input aria-label="Notes" placeholder="Notes (optional)" maxLength={2000} value={row.notes || ''} onChange={(e) => patch(row.key, { notes: e.target.value })} />
-                      <button type="button" aria-label="Remove entry" title="Remove entry" onClick={() => change(rows.filter((r) => r.key !== row.key))}><Trash2 size={16} /></button>
-                    </div>
-                  </div>
-                );
-              })}
-              <button type="button" className="td-add" onClick={() => change([...rows, withKey({ start: rows.at(-1)?.end || '', end: '', task: '', project: '', notes: '' })])}><Plus size={16} /> Add time entry</button>
-              <footer className="td-total">
-                <strong>Day total: {duration(total)}<small>{billed(rows)}</small></strong>
-                <button className="ts-primary" disabled={busy || !dirty}>Save day</button>
-              </footer>
-            </form>
-          ) : (
-            <div className="td-card">
-              {rows.length ? <Entries rows={rows} /> : <p>No time logged on this day.</p>}
-              <footer className="td-total"><strong>Day total: {duration(sum(rows))}<small>{billed(rows)}</small></strong></footer>
+          {canReview && pending.length > 0 && (
+            <div className="td-alert">
+              <b>{pending.length} regularisation request{pending.length > 1 ? 's' : ''} waiting for you</b>
+              <button onClick={() => setParams({}, { replace: true })}>Review now</button>
             </div>
           )}
+          {opened.length > 0 && (
+            <div className="td-alert ok"><b>Approved. Fill within 24 hours:</b>
+              {opened.map((d) => <button key={d} onClick={() => go(d)}>{short(d)}</button>)}
+            </div>
+          )}
+          {missed.length > 0 && (
+            <div className="td-alert"><b>Not filled:</b>
+              {missed.map((d) => <button key={d} title="Regularise this day" onClick={() => setAsking([d])}>{short(d)}</button>)}
+              {missed.length > 1 && <button className="all" onClick={() => setAsking(missed)}>Regularise all</button>}
+            </div>
+          )}
+          {waiting.length > 0 && <p className="td-waiting">Waiting for manager: {waiting.map(short).join(', ')}</p>}
+          <div className="td-card td-sheet">
+            <header><h2>{date === today ? 'Today' : nice(date)}</h2><span>Total <strong>{duration(sum(rows))}</strong></span></header>
+            {billed(rows) && <small>{billed(rows)}</small>}
+            {(rows.length > 0 || open) && (
+              <div className="td-row td-titles" aria-hidden="true"><span>Project</span><span>Task</span><span>Start</span><span>End</span><span>Hours</span><span /></div>
+            )}
+            {rows.map((r, i) => open && same(r, editing)
+              ? <Fragment key={i}>{inputRow}</Fragment>
+              : <SavedRow key={i} r={r} busy={busy || Boolean(editing)} edit={open ? edit : null} remove={remove} />)}
+            {open && !editing && inputRow}
+            {!open && !rows.length && <p className="td-empty">No time was logged on this day.</p>}
+          </div>
           {data.access.requests.length > 0 && (
             <details className="td-card">
-              <summary>My change requests ({data.access.requests.length})</summary>
+              <summary>My regularisation requests ({data.access.requests.length})</summary>
               {data.access.requests.map((r) => (
                 <p key={r._id}><b>{r.status}</b> for {r.dates.map(nice).join(', ')}. {r.reason}{r.decisionNote && ' (Manager: ' + r.decisionNote + ')'}</p>
               ))}
@@ -243,21 +333,21 @@ function Workspace() {
           {data.requests.map((r) => (
             <div className="td-card td-request" key={r._id}>
               <span><b>{r.employeeId?.name}</b> wants to change {r.dates.map(nice).join(', ')}<small>{r.reason}</small></span>
-              <button className="ts-primary" disabled={busy} onClick={() => decide(r._id, 'Approved')}>Approve</button>
+              <button className="td-primary" disabled={busy} onClick={() => decide(r._id, 'Approved')}>Approve</button>
               <button disabled={busy} onClick={() => decide(r._id, 'Rejected')}>Reject</button>
             </div>
           ))}
-          {!team.length && <p>No time logged by your team on this day.</p>}
+          {!team.length && <p className="td-card td-empty">No time logged by your team on this day.</p>}
           {team.map((person) => (
             <div className="td-card" key={person.id}>
-              <header><h2>{person.name}</h2><strong>{duration(sum(person.rows))}<small>{billed(person.rows)}</small></strong></header>
+              <header className="td-person"><h2>{person.name}</h2><strong>{duration(sum(person.rows))} <small>{billed(person.rows)}</small></strong></header>
               <Entries rows={person.rows} />
             </div>
           ))}
         </>
       )}
-      {asking && <RequestDialog date={date} today={today} close={() => setAsking(false)}
-        done={(text) => { setAsking(false); setNotice(text); load().catch((e) => setError(message(e))); }} />}
+      {asking && <RequestDialog initial={asking} date={date} today={today} close={() => setAsking(null)}
+        done={(text) => { setAsking(null); setNotice(text); load().catch((e) => setError(message(e))); }} />}
     </section>
   );
 }
