@@ -446,3 +446,31 @@ body .studio .ts-pro .ts-planned textarea {
 @media (max-width: 760px) {
   .ts-planned .ts-project,.ts-planned .ts-task,.ts-plan-step {grid-column: 1 / -1}
 }
+
+/* Day view and 12-hour time pickers */
+.ts-pro.td{max-width:920px}
+.td-nav,.td-state,.td-total,.td-request,.td-card>header,.td-chips{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.td-nav{margin:12px 0}
+body .td :is(.td-nav button,.td-nav input,.td-state button,.td-work select,.td-work input,.td-work button,.td-add,.td-total button,.td-request button){border:1px solid #cbd5df;border-radius:8px;background:#fff;padding:8px 12px;min-height:40px}
+body .td .ts-primary:is(button){background:var(--action,#06675c);border-color:var(--action,#06675c);color:#fff}
+body .td button:disabled{opacity:.5}
+.td-state,.td-total{justify-content:space-between}
+.td-state{padding:10px 14px;border-radius:10px;background:#fdf0d5;margin-bottom:12px}
+.td-state.open{background:#e2f3ea}
+.td-card{background:#fff;border:1px solid #dce3eb;border-radius:12px;padding:14px;margin-bottom:10px}
+.td-card>header,.td-total{justify-content:space-between}
+.td-card h2{font-size:17px;margin:0}
+.td-card small{display:block;color:#65758a;font-weight:400}
+.td-work{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.td-work :is(select,input){flex:1 1 200px;min-width:0}
+.td-total{padding:12px 0}
+.td-line{display:grid;grid-template-columns:170px minmax(0,1fr) auto;gap:12px;padding:8px 0;border-top:1px solid #edf0f3}
+.td-request>span{flex:1 1 240px}
+.tm-range{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.tm{display:flex;gap:4px;border:0;padding:0;margin:0;min-width:0}
+.tm legend{font-size:13px;font-weight:600;margin:0 0 4px;float:none;width:auto}
+body .tm select{border:1px solid #cbd5df;border-radius:8px;padding:6px;min-height:40px;background:#fff}
+.tm-total{font-weight:700;padding:9px 12px;border-radius:8px;background:#eef2f4}
+.tm-total.bad{background:#fde6e3;color:#9b2318;font-weight:500}
+.td-chips button{border:1px solid #cbd5df;border-radius:99px;background:#fff;padding:4px 12px}
+@media(max-width:600px){.td-line{grid-template-columns:1fr}}

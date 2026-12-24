@@ -25,7 +25,7 @@ const LEAVE_TYPES = [
 ];
 
 const statusLabels = {
-  Pending: 'Awaiting HR',
+  Pending: 'Awaiting manager',
   HR_Approved: 'Awaiting manager',
   Manager_Approved: 'Approved',
   Rejected: 'Rejected',
@@ -40,7 +40,6 @@ export default function LeavePage() {
   const [params,setParams] = useSearchParams();
   const mine = role==='Employee' || params.get('view')==='mine';
   const canApproveHR = role === 'Admin' || role === 'HR';
-  const canApproveManager = role === 'Admin' || role === 'Manager';
   const isEmployee = mine || role==='Manager';
   const canListLocations = !isEmployee && canApproveHR && user.modules?.includes('OrgStructure');
 
@@ -90,7 +89,7 @@ export default function LeavePage() {
     () =>
       (leaves || []).filter((l) => {
         if (mine && String(l.employeeId?._id)!==String(user.employeeId)) return false;
-        if (fStatus && l.status !== fStatus) return false;
+        if (fStatus && (l.status === 'HR_Approved' ? 'Pending' : l.status) !== fStatus) return false;
         if (fType && l.leaveType !== fType) return false;
         return true;
       }),
@@ -182,13 +181,6 @@ export default function LeavePage() {
   };
 
   // approvals
-  const approveHR = async (id) => {
-    setBusy(true); setError(''); setMsg('');
-    try { await axios.put(api(`/api/leaves/${id}`), { status: 'HR_Approved' }, authHeaders()); setMsg('HR approved the request. It is ready for manager review.'); await loadCore(); }
-    catch (e) { setError(e?.response?.data?.message || 'HR approval failed'); }
-    finally { setBusy(false); }
-  };
-
   const approveManager = async (id) => {
     setBusy(true); setError(''); setMsg('');
     try { await axios.put(api(`/api/leaves/${id}`), { status: 'Manager_Approved' }, authHeaders()); setMsg('Leave approved.'); await loadCore(); }
@@ -269,8 +261,7 @@ export default function LeavePage() {
                         disabled={loading}
                       >
                         <option value="">All Status</option>
-                        <option value="Pending">Awaiting HR</option>
-                        <option value="HR_Approved">Awaiting manager</option>
+                        <option value="Pending">Awaiting manager</option>
                         <option value="Manager_Approved">Approved</option>
                         <option value="Rejected">Rejected</option><option value="Withdrawn">Withdrawn</option>
                       </Form.Select>
@@ -285,9 +276,7 @@ export default function LeavePage() {
                       {!filteredLeaves.length && <p className="text-muted m-0">No matching leave requests.</p>}
                       {filteredLeaves.map(row => {
                         const own = row.employeeId?._id === user.employeeId;
-                        const hr = canApproveHR && row.status === 'Pending';
-                        const manager = canApproveManager && row.status === 'HR_Approved';
-                        const review = !mine && !own && (hr || manager);
+                        const review = !mine && !own && row.canDecide;
                         return <article className="leave-entry" key={row._id}>
                           <div className="leave-entry-heading">
                             <div>
@@ -302,11 +291,14 @@ export default function LeavePage() {
                             {row.isHalfDay && <span>{row.halfDaySession}</span>}
                           </div>
                           <p>{row.reason}</p>
+                          {row.status !== 'Withdrawn' && row.approver && <p className="leave-flow">
+                            {['Pending','HR_Approved'].includes(row.status) ? 'Waiting for ' : row.status === 'Rejected' ? 'Rejected. Manager: ' : 'Approved by '}<b>{row.approver}</b>
+                          </p>}
                           {row.decisionNote && <p className="text-danger">Reviewer comment · {row.decisionNote}</p>}
                           {own && row.status==='Pending' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={()=>withdraw(row._id)}>Withdraw</Button>}
                           {review && <div className="leave-decision">
                             <Button size="sm" variant="outline-danger" disabled={busy} onClick={()=>{setError('');setRejecting(row);}}>Reject</Button>
-                            <Button size="sm" disabled={busy} onClick={()=>hr?approveHR(row._id):approveManager(row._id)}>{hr?'HR approval':'Approve leave'}</Button>
+                            <Button size="sm" disabled={busy} onClick={()=>approveManager(row._id)}>Approve leave</Button>
                           </div>}
                         </article>;
                       })}

@@ -131,7 +131,7 @@ router.get('/insights', summaryRights, async (req,res) => {
       { $unwind:'$profile' }, { $match:{ 'profile.tenantId':tenantId } }, { $group:{ _id:'$profile.department', count:{$sum:1} } }, { $sort:{ count:-1, _id:1 } }]),
     Attendance.aggregate([{ $match:{tenantId,date:today} },{ $group:{ _id:'$status', count:{$sum:1} } }]),
     Leave.countDocuments({tenantId,status:{$in:['Pending','HR_Approved']}}),
-    Timesheet.countDocuments({tenantId,status:'Pending'}),
+    require('../models/TimesheetUnlock').countDocuments({tenantId,status:'Pending'}),
     Case.aggregate([{ $match:{tenantId,status:{$in:active}} },{ $group:{ _id:'$category', count:{$sum:1} } },{ $sort:{_id:1} }]),
   ]);
   res.json({ asOf:new Date(), teams, time, leaves, sheets, cases });

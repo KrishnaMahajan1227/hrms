@@ -1,10 +1,15 @@
-const { managerScope } = require('../utils/workforce');
-const { body, query, validationResult } = require('express-validator');
+const mongoose = require('mongoose');
+const { query } = require('express-validator');
+const { managerScope, fail } = require('../utils/workforce');
 const Timesheet = require('../models/Timesheet');
 const Employee = require('../models/Employee');
 const AuditLog = require('../models/AuditLog');
 const Task = require('../models/ProjectTask');
-const {validateEntries,same} = require('../utils/projectRules');
+const Unlock = require('../models/TimesheetUnlock');
+const Notification = require('../models/Notification');
+const { same, weekOf } = require('../utils/projectRules');
+const { today, span, changeDay } = require('../utils/timesheetDay');
+const { approvalScope, approverUsers } = require('../utils/approvers');
 
 const toMonday = (d) => {
   const x = new Date(d);
@@ -17,139 +22,104 @@ const toMonday = (d) => {
 };
 
 
-// ---------- Validators ----------
-const validateUpsert = [
-  body('employeeId').optional().isMongoId(),
-  body('weekStart').isISO8601().withMessage('weekStart (ISO date) is required'),
-  body('entries').isArray({ min: 1, max: 100 }).withMessage('entries[] required'),
-  body('entries.*.day').isInt({ min: 0, max: 6 }),
-  body('entries.*.hours').isFloat({ min: 0, max: 24 }),
-  body('entries.*.billedHours').optional({nullable:true}).isFloat({ min: 0, max: 24 }),
-  body('entries.*.taskId').optional({nullable:true,checkFalsy:true}).isMongoId(),
-  body('entries.*.projectId').optional({nullable:true,checkFalsy:true}).isMongoId(),
-  body('entries.*.project').optional().isString(),
-  body('entries.*.task').optional().isString(),
-  body('entries.*.notes').optional().isString(),
-];
+const clean = (v, max = 2000) => String(v || '').trim().slice(0, max);
+const linked = u => { if (!u.employeeId) fail(400, 'Employee not linked'); };
 
+// ---------- Save one day (own timesheet only) ----------
+const saveDay = async (req, res) => {
+  const u = req.user, { date, entries, revision } = req.body;
+  linked(u);
+  if (!Array.isArray(entries) || entries.length > 30) fail(400, 'Enter up to 30 entries for a day');
+  weekOf(date);
+  const ids = [...new Set(entries.map(e => e.taskId).filter(Boolean))];
+  if (ids.some(id => !mongoose.isValidObjectId(id))) fail(400, 'Invalid task');
+  const tasks = await Task.find({ _id: { $in: ids }, tenantId: u.tenantId, assigneeId: u.employeeId, archived: false })
+    .select('title projectId startDate dueDate historyOnly plannedDates')
+    .populate({ path: 'projectId', select: 'name archived', match: { tenantId: u.tenantId } }).lean();
+  try {
+    const sheet = await mongoose.connection.transaction(async session => {
+      const saved = await changeDay(u, date, session, (all, day, current) => {
+        if (revision !== undefined && revision !== (current?.updatedAt?.toISOString() || '')) fail(409, 'This timesheet changed elsewhere. Reload and try again.');
+        const before = all.filter(e => e.day === day);
+        const rows = entries.map(row => {
+          const old = before.find(o => same(o.taskId, row.taskId) && (o.start || '') === (row.start || '') && (row.taskId || o.task === clean(row.task)));
+          // Rows saved before start and end times existed may stay as they are.
+          const untimed = !row.start && !row.end && old && !old.start && +old.hours === +row.hours;
+          const time = untimed ? { hours: old.hours } : { start: row.start, end: row.end, hours: span(row.start, row.end).hours };
+          let work = { project: clean(row.project, 140), task: clean(row.task, 160) };
+          if (row.taskId) {
+            const task = tasks.find(t => same(t._id, row.taskId));
+            const dated = task && (task.historyOnly || task.plannedDates?.length);
+            if (dated && !old && (date < task.startDate.toISOString().slice(0, 10) || date > task.dueDate.toISOString().slice(0, 10))) fail(400, 'Choose a task scheduled for this work date.');
+            if (task?.projectId && !task.projectId.archived) work = { taskId: task._id, projectId: task.projectId._id, project: task.projectId.name, task: task.title };
+            else if (old) work = { taskId: old.taskId, projectId: old.projectId, project: old.project, task: old.task };
+            else fail(403, 'Choose a task assigned to you');
+          } else if (!work.task) fail(400, 'Write what you worked on');
+          // The manager's billing mark stays only while the hours are unchanged.
+          return { day, ...work, ...time, notes: clean(row.notes), billedHours: old && +old.hours === +time.hours ? old.billedHours : undefined };
+        });
+        return [...all.filter(e => e.day !== day), ...rows];
+      });
+      await AuditLog.create([{ tenantId: u.tenantId, userId: u._id, action: 'saved timesheet day', details: { timesheetId: saved._id, date } }], { session });
+      return saved;
+    });
+    res.json(sheet);
+  } catch (e) {
+    if (e.code === 11000) fail(409, 'This timesheet changed elsewhere. Reload and try again.');
+    throw e;
+  }
+};
+
+// ---------- Change requests for locked days ----------
+const openDays = async (req, res) => {
+  const u = req.user;
+  const requests = u.employeeId ? await Unlock.find({ tenantId: u.tenantId, employeeId: u.employeeId }).sort({ createdAt: -1 }).limit(20).lean() : [];
+  const unlocked = requests.filter(r => r.status === 'Approved' && r.openUntil > new Date()).flatMap(r => r.dates);
+  res.json({ today: today(), unlocked, requests });
+};
+
+const requestChange = async (req, res) => {
+  const u = req.user;
+  linked(u);
+  const dates = [...new Set(Array.isArray(req.body.dates) ? req.body.dates : [])].sort();
+  const reason = clean(req.body.reason, 1000);
+  if (!dates.length || dates.length > 31) fail(400, 'Choose between 1 and 31 days');
+  dates.forEach(d => { weekOf(d); if (d >= today()) fail(400, 'Choose past days only. Today is already open.'); });
+  if (!reason) fail(400, 'Write why you need the change');
+  if (await Unlock.exists({ tenantId: u.tenantId, employeeId: u.employeeId, status: 'Pending', dates: { $in: dates } })) fail(409, 'A request for one of these days is already waiting');
+  const employee = await Employee.findOne({ _id: u.employeeId, tenantId: u.tenantId });
+  const row = await Unlock.create({ tenantId: u.tenantId, employeeId: u.employeeId, dates, reason });
+  const reviewers = await approverUsers(u.tenantId, employee);
+  if (reviewers.length) await Notification.insertMany(reviewers.map(r => ({ tenantId: u.tenantId, userId: r._id, type: 'TimesheetRequest',
+    message: employee.name + ' asked to change the timesheet for ' + dates.length + ' day(s)', relatedId: row._id })));
+  res.status(201).json(row);
+};
+
+const listRequests = async (req, res) => {
+  const rows = await Unlock.find({ tenantId: req.user.tenantId, status: 'Pending', $and: await approvalScope(req.user) })
+    .populate('employeeId', 'name').sort({ createdAt: 1 }).lean();
+  res.json(rows);
+};
+
+const decideRequest = async (req, res) => {
+  const u = req.user, { status } = req.body, decisionNote = clean(req.body.decisionNote, 1000);
+  if (!['Approved', 'Rejected'].includes(status) || !mongoose.isValidObjectId(req.params.id)) fail(400, 'Invalid decision');
+  if (status === 'Rejected' && !decisionNote) fail(400, 'Enter a rejection reason');
+  const row = await Unlock.findOneAndUpdate({ _id: req.params.id, tenantId: u.tenantId, status: 'Pending', $and: await approvalScope(u) },
+    { $set: { status, decisionNote, decidedBy: u._id, openUntil: status === 'Approved' ? new Date(Date.now() + 86400000) : null } }, { new: true });
+  if (!row) fail(409, 'No pending request available to review');
+  await AuditLog.create({ tenantId: u.tenantId, userId: u._id, action: 'decided timesheet request', details: { requestId: row._id, status } });
+  const employee = await Employee.findOne({ _id: row.employeeId, tenantId: u.tenantId }).select('userId');
+  if (employee?.userId) await Notification.create({ tenantId: u.tenantId, userId: employee.userId, type: 'TimesheetRequest',
+    message: status === 'Approved' ? 'Your timesheet change request was approved. The days are open for 24 hours.' : 'Your timesheet change request was rejected: ' + decisionNote, relatedId: row._id });
+  res.json(row);
+};
+
+// ---------- List Validator ----------
 const validateList = [
   query('employeeId').optional().isMongoId(),
   query('weekStart').optional().isISO8601(),
 ];
-
-const validateStatus = [
-  body('status').isIn(['Approved','Rejected']).withMessage('Invalid status'),
-  body('rejectReason').optional().isString(),
-];
-
-// ---------- Create/Update (Employee self; HR/Admin can also upsert on behalf) ----------
-const upsertTimesheet = async (req, res) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-
-  const { tenantId, role, employeeId: userEmployeeId, _id: actorId } = req.user;
-  const { employeeId: bodyEmpId, weekStart, entries } = req.body;
-
-  try {
-    const employeeId = role === 'Employee' ? userEmployeeId : (bodyEmpId || userEmployeeId);
-    if (!employeeId) return res.status(400).json({ message: 'Employee not linked' });
-
-    // Employee can only upsert their own sheet
-    if (role === 'Employee' && String(employeeId) !== String(userEmployeeId)) {
-      return res.status(403).json({ message: 'Unauthorized' });
-    }
-
-    // ensure employee exists in this tenant
-    const emp = await Employee.findOne({ _id: employeeId, tenantId }).select('_id');
-    if (!emp) return res.status(404).json({ message: 'Employee not found' });
-
-    const ws = toMonday(weekStart);
-    if (!ws) return res.status(400).json({ message: 'Invalid weekStart' });
-
-    // basic sanity: guard per-day sum <= 24 (optional but good)
-    const dayHours = new Array(7).fill(0);
-    for (const e of entries) dayHours[e.day] += Number(e.hours || 0);
-    if (dayHours.some(h => h > 24)) {
-      return res.status(400).json({ message: 'Daily hours cannot exceed 24' });
-    }
-
-    const previous = await Timesheet.findOne({tenantId,employeeId,weekStart:ws}).lean();
-    if (previous && ['Approved','Pending'].includes(previous.status)) return res.status(409).json({message:'Submitted and approved weeks are locked'});
-    if (req.body.revision !== undefined && String(req.body.revision || '') !== String(previous?.updatedAt?.toISOString() || '')) return res.status(409).json({message:'Timesheet changed elsewhere. Reload the week before saving.'});
-    // Resolve the distinct assignments once, including when a week repeats a task.
-    const ids = [...new Set(entries.map(e=>e.taskId).filter(Boolean))];
-    const linked = ids.length ? await Task.find({_id:{$in:ids},tenantId,assigneeId:employeeId,archived:false})
-      .select('title projectId startDate dueDate historyOnly plannedDates description')
-      .populate({path:'projectId',select:'name archived',match:{tenantId}}).lean() : [];
-    const byId = new Map(linked.map(t=>[String(t._id),t]));
-    const normalized = [];
-    for(const entry of entries){
-      if(!entry.taskId){normalized.push({...entry,taskId:undefined,projectId:undefined});continue;}
-      const task = byId.get(String(entry.taskId).toLowerCase());
-      const old = previous?.entries.find(e=>same(e.taskId,entry.taskId)&&Number(e.day)===Number(entry.day));
-      if (task?.historyOnly || task?.plannedDates?.length) {
-        const workDate = new Date(ws);
-        workDate.setDate(workDate.getDate()+Number(entry.day));
-        const date = workDate.toLocaleDateString('en-CA');
-        if (!old && (date<task.startDate.toISOString().slice(0,10) || date>task.dueDate.toISOString().slice(0,10)))
-          return res.status(400).json({message:'Choose a task scheduled for this work date.'});
-        if (+entry.hours>0 && workDate>new Date())
-          return res.status(400).json({message:'Cannot log future work.'});
-      }
-      if(!task || !task.projectId || task.projectId.archived){
-        if(!old) return res.status(403).json({message:'Choose a task assigned to this employee'});
-        // Historical rows remain editable only in an unlocked week, without altering identity.
-        normalized.push({...entry,project:old.project,task:old.task,projectId:old.projectId,taskId:old.taskId});
-      }else {
-        // Keep the original label and billing mark on saved V6 hours after a phase changes scope.
-        const historical=old?.hours>0 && same(old.projectId,task.projectId._id) &&
-          task.description?.startsWith('Worklane V7 • ') && old.task && old.task!==task.title;
-        normalized.push({...entry,taskId:task._id,projectId:task.projectId._id,project:task.projectId.name,task:historical?old.task:task.title});
-      }
-    }
-    const totalHours = validateEntries(normalized);
-    // Only a manager or admin decides billing. Keep their mark while the hours are unchanged.
-    if (role !== 'Admin') for (const e of normalized) {
-      const old = previous?.entries.find(o => same(o.taskId, e.taskId) && same(o.projectId, e.projectId) && o.task === (e.task || '') && Number(o.day) === Number(e.day));
-      e.billedHours = old && Number(old.hours) === Number(e.hours) ? old.billedHours : undefined;
-    }
-    // Billed time can never exceed the time logged on the same row.
-    for (const e of normalized) if (e.billedHours != null) e.billedHours = Math.min(Number(e.billedHours), Number(e.hours));
-    const status = req.body.status === 'Draft' ? 'Draft' : 'Pending';
-    if (status === 'Pending' && totalHours <= 0) return res.status(400).json({ message: 'Add hours before submitting' });
-    if (role === 'Manager' && String(employeeId) !== String(userEmployeeId)) return res.status(403).json({ message: 'Submit only your own week' });
-
-    const doc = await Timesheet.findOneAndUpdate(
-      { tenantId, employeeId, weekStart: ws, status: { $nin: ['Approved', 'Pending'] }, ...(previous ? {updatedAt:previous.updatedAt} : {}) },
-      {
-        $set: {
-          entries:normalized,
-          totalHours,
-          // any edit moves to Pending (unless already Approved and only approvers change it later)
-          status,
-          approverId: null,
-          rejectReason: '',
-        },
-      },
-      { upsert: !previous, new: true, runValidators:true }
-    );
-
-    if (!doc) return res.status(409).json({message:'Timesheet changed elsewhere. Reload before saving.'});
-    await new AuditLog({
-      tenantId,
-      userId: actorId,
-      action: 'upserted timesheet',
-      details: { timesheetId: doc._id, employeeId, weekStart: ws, totalHours },
-    }).save();
-
-    res.status(200).json(doc);
-  } catch (err) {
-    if (err.code === 11000) return res.status(409).json({ message: 'Submitted and approved weeks are locked' });
-    if(err.status) return res.status(err.status).json({message:err.message});
-    console.error('upsertTimesheet error:', err);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
 
 // ---------- List ----------
 const listTimesheets = async (req, res) => {
@@ -181,46 +151,12 @@ const listTimesheets = async (req, res) => {
   }
 };
 
-// ---------- Approve / Reject (HR / Manager / Admin) ----------
-const updateStatus = async (req, res) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-
-  const { tenantId, role, _id: actorId } = req.user;
-  if (!['HR','Manager','Admin'].includes(role)) {
-    return res.status(403).json({ message: 'Unauthorized' });
-  }
-
-  const { id } = req.params;
-  const { status, rejectReason } = req.body;
-
-  try {
-    if (status === 'Rejected' && !rejectReason?.trim()) return res.status(400).json({ message: 'Enter a rejection reason' });
-    const doc = await Timesheet.findOneAndUpdate({
-      _id: id, tenantId, status: 'Pending', $and: [await managerScope(req.user), { employeeId: { $ne: req.user.employeeId } }],
-    }, { $set: { status, rejectReason: status === 'Rejected' ? rejectReason.trim() : '', approverId: actorId } }, { new: true });
-    if (!doc) return res.status(409).json({ message: 'No pending timesheet available to review' });
-
-    await new AuditLog({
-      tenantId,
-      userId: actorId,
-      action: 'updated timesheet status',
-      details: { timesheetId: doc._id, to: status },
-    }).save();
-
-    res.json(doc);
-  } catch (err) {
-    console.error('updateStatus error:', err);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
-
 // ---------- Analytics ----------
 const listAnalytics = async (req, res) => {
   const { tenantId } = req.user;
   const { from, to } = req.query; // optional ISO dates (weekStart range)
   try {
-    const match = { tenantId, status: 'Approved', ...await managerScope(req.user) };
+    const match = { tenantId, ...await managerScope(req.user) };
     if (from) {
       const f = toMonday(from);
       if (!f) return res.status(400).json({ message: 'Invalid from' });
@@ -250,12 +186,4 @@ const listAnalytics = async (req, res) => {
   }
 };
 
-module.exports = {
-  validateUpsert,
-  validateList,
-  validateStatus,
-  upsertTimesheet,
-  listTimesheets,
-  updateStatus,
-  listAnalytics,
-};
+module.exports = { validateList, listTimesheets, listAnalytics, saveDay, openDays, requestChange, listRequests, decideRequest };

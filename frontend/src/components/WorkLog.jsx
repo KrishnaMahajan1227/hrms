@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
 import { apiBase } from "../api";
 import ProjectDialog from "./ProjectDialog";
+import TimeRange from "./TimeRange";
+import { duration, timeLabel } from "./time";
 
 const api = apiBase + "/api/projects";
 const message = (e) => e.response?.data?.message || "Unable to complete request.";
@@ -18,7 +20,9 @@ export function LogHours({ start, data, employeeId, close, done }) {
   const [projectId, setProject] = useState(projects[0]?._id || "");
   const [title, setTitle] = useState("");
   const [day, setDay] = useState(localDay());
-  const [hours, setHours] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const timed = Boolean(from || to);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -39,8 +43,8 @@ export function LogHours({ start, data, employeeId, close, done }) {
         target = task._id;
         setCreated(target); // a retry must not create the task twice
       }
-      if (hours !== "") await axios.put(api + "/tasks/" + target + "/worklog", { date: day, hours, notes });
-      await done(hours !== "" ? "Hours saved to your timesheet" : "Task added");
+      if (timed) await axios.put(api + "/tasks/" + target + "/worklog", { date: day, start: from, end: to, notes });
+      await done(timed ? "Hours saved to your timesheet" : "Task added");
     } catch (err) {
       setError(message(err));
       setBusy(false);
@@ -75,25 +79,18 @@ export function LogHours({ start, data, employeeId, close, done }) {
               </label>
             </>
           )}
-          <div className="pm-form-grid">
-            <label className="pm-field"><span>Date</span>
-              <input type="date" required max={localDay()} value={day} onChange={(e) => setDay(e.target.value)} />
-            </label>
-            <label className="pm-field"><span>{start.isNew ? "Hours (optional)" : "Hours"}</span>
-              <input type="number" min="0" max="24" step=".25" required={!start.isNew} value={hours} onChange={(e) => setHours(e.target.value)} />
-            </label>
-          </div>
-          <div className="pm-quick" aria-label="Quick hours">
-            {[1, 2, 4, 8].map((n) => <button type="button" key={n} aria-pressed={Number(hours) === n} onClick={() => setHours(String(n))}>{n}h</button>)}
-          </div>
+          <label className="pm-field"><span>Date</span>
+            <input type="date" required max={localDay()} value={day} onChange={(e) => setDay(e.target.value)} />
+          </label>
+          <TimeRange start={from} end={to} required={!start.isNew} onChange={(a, b) => { setFrom(a); setTo(b); }} />
           <label className="pm-field"><span>Notes (optional)</span>
             <textarea rows={2} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </label>
-          <p>Saving again for the same task and date replaces the earlier hours. Submit the week from your timesheet.</p>
+          <p>Only today is open. For an older day, send a change request from your <Link to="/timesheets?view=mine">timesheet</Link>.</p>
         </div>
         <footer>
           <button type="button" onClick={close}>Cancel</button>
-          <button className="pm-primary" disabled={busy || (isNew && !projects.length)}>{hours === "" && start.isNew ? "Add task" : "Save hours"}</button>
+          <button className="pm-primary" disabled={busy || (isNew && !projects.length)}>{!timed && start.isNew ? "Add task" : "Save hours"}</button>
         </footer>
       </form>
     </ProjectDialog>
@@ -106,13 +103,13 @@ export function BillingPanel({ projectId }) {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => axios.get(api + "/" + projectId + "/hours").then((r) => setRows(r.data)).catch((e) => setError(message(e))), [projectId]);
-  useEffect(() => { load(); }, [load]);
+  const load = () => axios.get(api + "/" + projectId + "/hours").then((r) => setRows(r.data)).catch((e) => setError(message(e)));
+  useEffect(() => { load(); }, [projectId]);
   async function choose(r, value) {
     setBusy(true);
     setError("");
     try {
-      await axios.patch(api + "/" + projectId + "/hours", { sheetId: r.sheetId, taskId: r.taskId, day: r.day, billable: value === "" ? null : value === "yes" });
+      await axios.patch(api + "/" + projectId + "/hours", { sheetId: r.sheetId, taskId: r.taskId, day: r.day, start: r.start, billable: value === "" ? null : value === "yes" });
       await load();
     } catch (e) {
       setError(message(e));
@@ -127,18 +124,18 @@ export function BillingPanel({ projectId }) {
       {error && <p className="pm-alert" role="alert">{error}</p>}
       <p>Total {total((r) => r.hours)}h, billable {total((r) => r.billedHours || 0)}h, not decided {total((r) => (r.billedHours == null ? r.hours : 0))}h</p>
       <table>
-        <thead><tr><th>Date</th><th>Employee</th><th>Task</th><th>Hours</th><th>Timesheet</th><th>Billing</th></tr></thead>
+        <thead><tr><th>Date</th><th>Employee</th><th>Task</th><th>Hours</th><th>Day</th><th>Billing</th></tr></thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.sheetId + r.taskId + r.day}>
+            <tr key={r.sheetId + r.taskId + r.day + r.start}>
               <td data-label="Date">{r.date}</td>
               <td data-label="Employee">{r.name}</td>
               <td data-label="Task" title={r.notes}>{r.task}</td>
-              <td data-label="Hours">{r.hours}</td>
-              <td data-label="Timesheet">{r.status === "Draft" ? "Not submitted" : r.status}</td>
+              <td data-label="Hours">{duration(r.hours)}{r.start && <small> ({timeLabel(r.start)})</small>}</td>
+              <td data-label="Day">{r.final ? "Closed" : "Open today"}</td>
               <td data-label="Billing">
                 <select aria-label={"Billing for " + r.name + " on " + r.date} value={mark(r)}
-                  disabled={busy || r.own || !["Pending", "Approved"].includes(r.status)} onChange={(e) => choose(r, e.target.value)}>
+                  disabled={busy || r.own || !r.final} onChange={(e) => choose(r, e.target.value)}>
                   <option value="">Not decided</option>
                   <option value="yes">Billable</option>
                   <option value="no">Not billable</option>

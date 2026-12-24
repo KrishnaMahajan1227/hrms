@@ -17,13 +17,13 @@ function validateEntries(entries){
  for(const row of entries){
    if(!Number.isInteger(Number(row.day))||row.day<0||row.day>6||!Number.isFinite(Number(row.hours))||row.hours<0||row.hours>24)throw Object.assign(new Error('Invalid hours or day'),{status:400});
    days[Number(row.day)]+=Number(row.hours);
-   if(row.taskId){const key=row.day+':'+row.taskId;if(keys.has(key))throw Object.assign(new Error('Log each task only once per day'),{status:400});keys.add(key);}
+   if(row.taskId){const key=row.day+':'+row.taskId+':'+(row.start||'');if(keys.has(key))throw Object.assign(new Error('Log each task only once per day and start time'),{status:400});keys.add(key);}
  }
  if(days.some(n=>n>24))throw Object.assign(new Error('Daily hours cannot exceed 24'),{status:400});
  return days.reduce((a,b)=>a+b,0);
 }
 function upsertTaskEntry(entries, entry){
- const next=entries.map(x=>({...x}));const i=next.findIndex(x=>Number(x.day)===entry.day&&same(x.taskId,entry.taskId));
+ const next=entries.map(x=>({...x}));const i=next.findIndex(x=>Number(x.day)===entry.day&&same(x.taskId,entry.taskId)&&x.start===entry.start);
  // A manager's billing mark survives only while the hours stay the same.
  if(i>=0)next[i]=next[i].billedHours!=null&&next[i].hours===entry.hours?{...entry,billedHours:next[i].billedHours}:entry;else next.push(entry);
  if(next.length>100)throw Object.assign(new Error('Maximum 100 entries per week'),{status:400});

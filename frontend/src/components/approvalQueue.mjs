@@ -1,13 +1,13 @@
 const modules = {
   requests: "/workplace/requests",
-  sheets: "/timesheets",
+  sheets: "/timesheets/requests",
   leaves: "/leaves",
 };
 
 export async function loadApprovals(get, user) {
   const stages = {
-    Manager: ["HR_Approved"],
-    HR: ["Pending"],
+    Manager: ["Pending", "HR_Approved"],
+    HR: [],
     Admin: ["Pending", "HR_Approved"],
   };
   if (!Object.hasOwn(stages, user.role))

@@ -112,10 +112,6 @@ test('company working week and project/task deletion', {skip:!process.env.TEST_M
     assert.deepEqual([out.tasks,out.loggedHours],[2,recorded]);
     assert.equal(await Task.countDocuments({_id:{$in:[kartikTask._id,child._id]}}),0);
     assert.equal(await linkedHours(),recorded);
-    const kept=(await call('kartik','GET','/timesheets?weekStart=2026-12-14'))[0];
-    await Sheet.updateOne({_id:kept._id},{status:'Rejected'},{timestamps:false}); // returned weeks can be edited
-    const saved=await call('kartik','POST','/timesheets/upsert',{weekStart:'2026-12-14',entries:kept.entries,status:'Draft'});
-    assert.equal(saved.totalHours,kept.entries.reduce((a,e)=>a+e.hours,0));
   });
   await t.test('Admin can edit any project; a disabled member does not block editing',async()=>{
     await db.model('User').updateOne({_id:users.rohan._id},{disabled:true});

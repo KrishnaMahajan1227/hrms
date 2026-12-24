@@ -38,26 +38,28 @@ router.get('/overview', async (req, res) => {
   const monday = dayStart(now);
   monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
   const Sheet = require('../models/Timesheet');
+  const Unlock = require('../models/TimesheetUnlock');
+  const approval = reviewer ? await require('../utils/approvers').approvalScope(req.user) : [];
+  const date = require('../utils/timesheetDay').today(), todayDay = (new Date(date+'T12:00:00').getDay()+6)%7;
   const [updates, requests, sheets, leaves, mine, serviceActions, tasks] = await Promise.all([
     Bulletin.find(notices.activeFor(req.user,now)).select(notices.hidden).sort({ publishAt: -1 }).limit(4).lean(),
     reviewer ? Request.countDocuments(pending) : 0,
-    reviewer ? Sheet.countDocuments(pending) : 0,
-    reviewer ? Leave.countDocuments({ ...pending, status: role === 'Manager' ? 'HR_Approved' :
-      role === 'HR' ? 'Pending' : { $in: ['Pending','HR_Approved'] } }) : 0,
-    employeeId ? Sheet.findOne({ tenantId, employeeId, weekStart: monday }).select('status') : null,
+    reviewer ? Unlock.countDocuments({ tenantId, status:'Pending', $and:approval }) : 0,
+    reviewer ? Leave.countDocuments({ tenantId, status:{ $in:['Pending','HR_Approved'] }, $and:approval }) : 0,
+    employeeId ? Sheet.exists({ tenantId, employeeId, weekStart: monday, 'entries.day': todayDay }) : null,
     pendingServiceActions(req.user),
     employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status dueDate').sort({dueDate:1}).limit(5).lean():[],
   ]);
-  res.json({ updates, requests, sheets, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), weekStatus: mine?.status || 'Not started' });
+  res.json({ updates, requests, sheets, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), todayLogged: Boolean(mine) });
 });
 
 router.get('/approvals',roleMiddleware(['Admin','HR','Manager']),async(req,res)=>{
  const u=req.user,scope=await managerScope(u),base={tenantId:u.tenantId,$and:[scope,{employeeId:{$ne:u.employeeId}}]};
- const leaveStatus=u.role==='Manager'?'HR_Approved':u.role==='HR'?'Pending':{$in:['Pending','HR_Approved']};
+ const own={tenantId:u.tenantId,$and:await require('../utils/approvers').approvalScope(u)};
  const [requests,sheets,leaves]=await Promise.all([
   Request.find({...base,status:'Pending'}).populate('employeeId','name').sort({createdAt:1}).lean(),
-  require('../models/Timesheet').find({...base,status:'Pending'}).populate('employeeId','name').sort({weekStart:1}).lean(),
-  Leave.find({...base,status:leaveStatus}).populate('employeeId','name').sort({createdAt:1}).lean()
+  require('../models/TimesheetUnlock').find({...own,status:'Pending'}).populate('employeeId','name').sort({createdAt:1}).lean(),
+  Leave.find({...own,status:{$in:['Pending','HR_Approved']}}).populate('employeeId','name').sort({createdAt:1}).lean()
  ]);
  res.json({requests,sheets,leaves});
 });
@@ -67,17 +69,17 @@ router.get('/notifications',async(req,res)=>{
  const monday=dayStart(now);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
  const [tasks,sheet,punch,leaveNotes,review,unread]=await Promise.all([
   u.employeeId?require('../models/ProjectTask').find(taskFilter).select('title projectId dueDate').populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],
-  u.employeeId?require('../models/Timesheet').findOne({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday}).select('status').lean():null,
+  u.employeeId?require('../models/Timesheet').exists({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday,'entries.day':(new Date(require('../utils/timesheetDay').today()+'T12:00:00').getDay()+6)%7}):null,
   u.employeeId?Attendance.findOne({tenantId:u.tenantId,employeeId:u.employeeId,clockOut:null,clockIn:{$exists:true,$ne:null,$gte:new Date(+now-86400000)}}).select('_id').lean():null,
-  require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).select('message').sort({createdAt:-1}).limit(30).lean(),
-  u.role==='Employee'?0:managerScope(u).then(scope=>require('../models/Timesheet').countDocuments({tenantId:u.tenantId,status:'Pending',$and:[scope,{employeeId:{$ne:u.employeeId}}]})),
+  require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).select('message type').sort({createdAt:-1}).limit(30).lean(),
+  u.role==='Employee'?0:require('../utils/approvers').approvalScope(u).then(scope=>require('../models/TimesheetUnlock').countDocuments({tenantId:u.tenantId,status:'Pending',$and:scope})),
   Bulletin.find({...notices.activeFor(u,now),readBy:{$ne:u._id}}).select('title body kind').sort({publishAt:-1}).limit(100).lean()
  ]);
  const items=tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({id:'task-'+t._id,title:t.title,detail:t.projectId.name+' · '+(t.dueDate<start?'Overdue':t.dueDate<=end?'Due soon':'Assigned work')+' · '+(t.dueDate?.toISOString().slice(0,10)||'No deadline'),to:'/projects?project='+t.projectId._id+'&task='+t._id,urgent:t.dueDate<start}));
- if(u.employeeId&&!['Pending','Approved'].includes(sheet?.status))items.push({id:'week',title:'Weekly timesheet',detail:sheet?.status==='Rejected'?'Corrections required':'Draft or not started',to:'/timesheets?view=mine'});
+ if(u.employeeId&&!sheet)items.push({id:'week',title:'Today’s timesheet',detail:'Not filled yet. It closes at midnight.',to:'/timesheets?view=mine'});
  if(punch)items.push({id:'punch',title:'Open attendance session',detail:'Check out when your workday ends.',to:'/attendance?view=mine'});
- if(review)items.push({id:'review',title:'Timesheets awaiting review',detail:review+' pending',to:'/approvals'});
- for(const note of leaveNotes)items.push({id:'leave-'+note._id,title:'Leave update',detail:note.message,to:'/leaves?view=mine',notificationId:note._id});
+ if(review)items.push({id:'review',title:'Timesheet change requests',detail:review+' pending',to:'/approvals'});
+ for(const note of leaveNotes)items.push({id:'leave-'+note._id,title:note.type==='TimesheetRequest'?'Timesheet request':'Leave update',detail:note.message,to:note.type==='TimesheetRequest'?'/timesheets':note.type==='LeaveRequest'?'/leaves':'/leaves?view=mine',notificationId:note._id});
  const incoming=unread.map(n=>({id:'notice-'+n._id,bulletinId:n._id,title:n.title,detail:n.body,kind:n.kind,to:'/bulletins?notice='+n._id}));
  res.json([...incoming,...items]);
 });

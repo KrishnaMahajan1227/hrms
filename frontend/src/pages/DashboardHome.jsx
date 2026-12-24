@@ -232,13 +232,9 @@ export default function DashboardHome() {
           )}
           {user.employeeId &&
             allowed.has("/timesheets") &&
-            ["Draft", "Not started", "Rejected"].includes(data?.weekStatus) && (
+            data?.todayLogged === false && (
               <Link className="desk-card reminder" to="/timesheets?view=mine">
-                <CheckCircle2 size={18} />{" "}
-                {data.weekStatus === "Rejected"
-                  ? "Revise rejected timesheet"
-                  : "Complete this week’s timesheet"}{" "}
-                <ArrowUpRight size={16} />
+                <CheckCircle2 size={18} /> Fill today’s timesheet <ArrowUpRight size={16} />
               </Link>
             )}
           <section className="desk-card">

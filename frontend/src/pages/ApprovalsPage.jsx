@@ -32,7 +32,6 @@ function Queue() {
     ? params.get("kind")
     : "all";
   const setKind = (next) => {
-    setSelected([]);
     setReject("");
     search("");
     update({ kind: next }, { replace: true });
@@ -43,7 +42,6 @@ function Queue() {
     [busy, setBusy] = useState(false),
     [reject, setReject] = useState(""),
     [reason, setReason] = useState(""),
-    [selected, setSelected] = useState([]),
     [loaded, setLoaded] = useState(false);
   const { user } = useContext(AuthContext);
   const active = useRef(null);
@@ -60,9 +58,6 @@ function Queue() {
       );
       if (signal.aborted) return;
       setData(queue);
-      setSelected((ids) =>
-        ids.filter((id) => queue.sheets.some((row) => row._id === id)),
-      );
       setLoaded(true);
       setLoadError("");
     } catch (e) {
@@ -89,14 +84,12 @@ function Queue() {
         group === "requests"
           ? "/workplace/requests/" + row._id
           : group === "sheets"
-            ? "/timesheets/" + row._id + "/status"
+            ? "/timesheets/requests/" + row._id
             : "/leaves/" + row._id;
       const status = !approved
         ? "Rejected"
         : group === "leaves"
-          ? row.status === "Pending"
-            ? "HR_Approved"
-            : "Manager_Approved"
+          ? "Manager_Approved"
           : "Approved";
       await axios.put(api + path, {
         status,
@@ -113,26 +106,11 @@ function Queue() {
       setBusy(false);
     }
   }
-  async function bulk() {
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      await axios.post(api + "/timesheets/bulk-approve", { ids: selected });
-      setSelected([]);
-      await load();
-      setMessage("Selected timesheets approved.");
-    } catch (e) {
-      setError(e.response?.data?.message || "Approval failed");
-    } finally {
-      setBusy(false);
-    }
-  }
   const [query, search] = useState(""),
     [order, sort] = useState("old");
   const groups = [
     ["requests", "Attendance", "/requests", Clock3],
-    ["sheets", "Timesheets", "/timesheets", Timer],
+    ["sheets", "Timesheet changes", "/timesheets", Timer],
     ["leaves", "Leave", "/leaves?view=team", CalendarDays],
   ];
   const all = groups.flatMap(([key, label, path]) =>
@@ -159,7 +137,6 @@ function Queue() {
         : (order === "old" ? 1 : -1) *
           ((Date.parse(a.r.createdAt) || 0) - (Date.parse(b.r.createdAt) || 0)),
     );
-  const ids = visible.filter((x) => x.key === "sheets").map((x) => x.r._id);
   const clock = (v) =>
     v
       ? new Date(v).toLocaleTimeString("en-IN", {
@@ -215,7 +192,6 @@ function Queue() {
               aria-label="Search requests"
               onChange={(e) => {
                 search(e.target.value);
-                setSelected([]);
               }}
               placeholder="Search employee or request"
             />
@@ -258,25 +234,6 @@ function Queue() {
             Opening approvals…
           </p>
         )}
-        {loaded &&
-          !data.legacy &&
-          ids.length > 0 &&
-          (kind === "sheets" || selected.length > 0) && (
-            <div className="review-bulk">
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={busy}
-                  checked={selected.length === ids.length}
-                  onChange={(e) => setSelected(e.target.checked ? ids : [])}
-                />{" "}
-                Select visible timesheets
-              </label>
-              <button disabled={busy || !selected.length} onClick={bulk}>
-                Approve selected ({selected.length})
-              </button>
-            </div>
-          )}
         {loaded && visible.length === 0 && (
           <div className="review-empty">
             <span>
@@ -308,21 +265,6 @@ function Queue() {
           visible.map(({ key, label, r, name, path }) => (
             <article key={r._id} className={"review-item " + key}>
               <div className="review-person">
-                {key === "sheets" && !data.legacy && (
-                  <input
-                    type="checkbox"
-                    aria-label={"Select timesheet for " + name}
-                    checked={selected.includes(r._id)}
-                    disabled={busy}
-                    onChange={(e) =>
-                      setSelected((s) =>
-                        e.target.checked
-                          ? [...s, r._id]
-                          : s.filter((x) => x !== r._id),
-                      )
-                    }
-                  />
-                )}
                 <b>
                   {name
                     .trim()
@@ -344,18 +286,14 @@ function Queue() {
                     ? r.kind
                     : key === "leaves"
                       ? r.leaveType
-                      : "Timesheet"}{" "}
+                      : "Timesheet change"}{" "}
                   <ArrowUpRight size={13} />
                 </Link>
                 <div>
                   {key === "requests"
                     ? dt(r.date)
                     : key === "sheets"
-                      ? "Week of " +
-                        dt(r.weekStart) +
-                        " · " +
-                        r.totalHours +
-                        "h"
+                      ? r.dates.map(dt).join(", ")
                       : dt(r.startDate) +
                         (r.startDate === r.endDate
                           ? ""
@@ -367,23 +305,6 @@ function Queue() {
                   </div>
                 )}
                 {r.reason && <small>{r.reason}</small>}
-                {key === "sheets" && (
-                  <details>
-                    <summary>View entries</summary>
-                    {(r.entries || [])
-                      .filter((e) => e.hours)
-                      .map((e, i) => (
-                        <p key={i}>
-                          {
-                            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][
-                              e.day
-                            ]
-                          }{" "}
-                          · {e.project} · {e.task} · {e.hours}h · {e.notes}
-                        </p>
-                      ))}
-                  </details>
-                )}
               </div>
               <div className="decision">
                 <button
@@ -401,9 +322,7 @@ function Queue() {
                   onClick={() => decide(key, r, true)}
                 >
                   <Check size={16} />{" "}
-                  {key === "leaves" && r.status === "Pending"
-                    ? "HR approve"
-                    : "Approve"}
+                  Approve
                 </button>
               </div>
               {reject === r._id && (

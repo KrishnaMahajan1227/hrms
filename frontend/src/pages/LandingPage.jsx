@@ -173,7 +173,7 @@ export default function LandingPage() {
               [
                 Workflow,
                 'From tasks to timesheets',
-                'Time logged against assigned tasks appears in your weekly timesheet. Managers can approve it or send it back with a reason.',
+                'Time logged against assigned tasks appears in your daily timesheet. Past days open again when your manager approves a change request.',
               ],
               [
                 Target,

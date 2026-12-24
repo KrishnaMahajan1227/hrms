@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const queue = import('../../frontend/src/components/approvalQueue.mjs');
 const legacy = async path=>{
   if(path==='/workplace/approvals') throw {response:{status:404}};
-  assert.ok(['/workplace/requests','/timesheets','/leaves'].includes(path));
+  assert.ok(['/workplace/requests','/timesheets/requests','/leaves'].includes(path));
   return ['Pending','HR_Approved','Rejected','Approved'].map(status=>({employeeId:{_id:'other'},status}))
     .concat([{employeeId:'self',status:'Pending'},{employeeId:{_id:'self'},status:'HR_Approved'}]);
 };
-for(const [role,stages] of Object.entries({Manager:['HR_Approved'],HR:['Pending'],Admin:['Pending','HR_Approved']})){
+for(const [role,stages] of Object.entries({Manager:['Pending','HR_Approved'],HR:[],Admin:['Pending','HR_Approved']})){
   test('Older APIs filter self and review stage for '+role,async()=>{
     const {loadApprovals}=await queue;
     const result=await loadApprovals(legacy,{role,employeeId:'self'});
@@ -40,11 +40,11 @@ test('Combined queue permits reviewers and checks tenant, report scope and leave
   t.mock.method(Employee,'distinct',async(field,where)=>{
     assert.deepEqual(where,{tenantId:'A',managerUserId:'Manager'});return ['report'];
   });
-  for(const name of ['WorkRequest','Timesheet','Leave']){
+  for(const name of ['WorkRequest','TimesheetUnlock','Leave']){
     t.mock.method(require('../models/'+name),'find',filter=>{
       assert.equal(filter.tenantId,'A');
       assert.deepEqual(filter.$and,[{employeeId:{$in:['report']}},{employeeId:{$ne:'self'}}]);
-      assert.equal(filter.status,name==='Leave'?'HR_Approved':'Pending');
+      assert.deepEqual(filter.status,name==='Leave'?{$in:['Pending','HR_Approved']}:'Pending');
       return query([{employeeId:'report'}]);
     });
   }

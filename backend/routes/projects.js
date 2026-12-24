@@ -8,6 +8,7 @@ const Sheet=require('../models/Timesheet');
 const Audit=require('../models/AuditLog');
 const {authMiddleware,roleMiddleware}=require('../middlewares/auth');
 const {fail}=require('../utils/workforce');
+const {span,changeDay,today}=require('../utils/timesheetDay');
 const {statuses,priorities,same,managesAll,canManage,canWork,weekOf,upsertTaskEntry}=require('../utils/projectRules');
 const Id=mongoose.Types.ObjectId;
 const projectStates=['Planned','Active','On Hold','Completed'];
@@ -249,38 +250,34 @@ router.get('/:id/hours',leaders,async(req,res)=>{
  const sheets=await Sheet.find({tenantId:u.tenantId,'entries.projectId':p._id}).populate({path:'employeeId',select:'name',match:{tenantId:u.tenantId}}).lean();
  const rows=sheets.flatMap(s=>s.entries.filter(e=>e.taskId&&same(e.projectId,p._id)&&e.hours>0).map(e=>{
   const d=new Date(s.weekStart);d.setDate(d.getDate()+e.day);
-  return {sheetId:s._id,taskId:e.taskId,day:e.day,date:d.toLocaleDateString('en-CA'),name:s.employeeId?.name||'Employee',own:same(s.employeeId?._id,u.employeeId),task:e.task,notes:e.notes,hours:e.hours,billedHours:e.billedHours??null,status:s.status};
+  return {sheetId:s._id,taskId:e.taskId,day:e.day,date:d.toLocaleDateString('en-CA'),name:s.employeeId?.name||'Employee',own:same(s.employeeId?._id,u.employeeId),start:e.start,task:e.task,notes:e.notes,hours:e.hours,billedHours:e.billedHours??null,final:d.toLocaleDateString('en-CA')<today()||['Pending','Approved'].includes(s.status)};
  }));
  res.json(rows.sort((a,b)=>b.date.localeCompare(a.date)));
 });
 router.patch('/:id/hours',leaders,async(req,res)=>{
- const u=req.user,p=await billingProject(u,req.params.id),{sheetId,taskId,day,billable}=req.body;
+ const u=req.user,p=await billingProject(u,req.params.id),{sheetId,taskId,day,start,billable}=req.body;
  if(![true,false,null].includes(billable))fail(400,'Choose a valid option');
- const sheet=await Sheet.findOne({_id:validId(sheetId),tenantId:u.tenantId,status:{$in:['Pending','Approved']}});
- if(!sheet)fail(409,'Only submitted or approved hours can be marked');
+ const sheet=await Sheet.findOne({_id:validId(sheetId),tenantId:u.tenantId});
+ if(!sheet)fail(404,'Hours not found');
  if(same(sheet.employeeId,u.employeeId))fail(403,'Another manager must mark your own hours');
- const entry=sheet.entries.find(e=>same(e.taskId,validId(taskId))&&e.day===Number(day)&&same(e.projectId,p._id));
+ const entry=sheet.entries.find(e=>same(e.taskId,validId(taskId))&&e.day===Number(day)&&(e.start||'')===(start||'')&&same(e.projectId,p._id));
  if(!entry)fail(404,'Hours not found');
+ const worked=new Date(sheet.weekStart);worked.setDate(worked.getDate()+entry.day);
+ if(worked.toLocaleDateString('en-CA')>=today()&&!['Pending','Approved'].includes(sheet.status))fail(409,'Hours can be marked after the day is over');
  entry.billedHours=billable===null?undefined:billable?entry.hours:0;
  await sheet.save();await audit(u,'marked billing',{projectId:p._id,taskId:entry.taskId,timesheetId:sheet._id,day:entry.day,billable});res.json({ok:true});
 });
 router.put('/tasks/:id/worklog',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canWork(u,task)||project.archived||task.archived)fail(403,'Only the assigned employee can log work');
- const {weekStart,day}=weekOf(req.body.date);
+ weekOf(req.body.date);
  if ((task.historyOnly||task.plannedDates?.length) && (req.body.date<task.startDate.toISOString().slice(0,10)||req.body.date>task.dueDate.toISOString().slice(0,10)))
    fail(400,'Choose a work date inside this assignment.');
- const now=new Date(),localToday=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
- if(req.body.date>localToday)fail(400,'Cannot log future work');
- const entry={day,taskId:task._id,projectId:project._id,project:project.name,task:task.title,hours:num(req.body.hours,0,24),notes:text(req.body.notes||'',2000)};
+ const {start,end}=req.body,{hours}=span(start,end),notes=text(req.body.notes||'',2000);
  try{
  const result=await mongoose.connection.transaction(async session=>{
   const fresh=await Task.findOne({_id:task._id,tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).session(session);if(!fresh||!await Project.exists({_id:project._id,tenantId:u.tenantId,archived:false}).session(session))fail(409,'Task or project changed');
-  let sheet=await Sheet.findOne({tenantId:u.tenantId,employeeId:u.employeeId,weekStart}).session(session);
-  if(sheet&&['Pending','Approved'].includes(sheet.status))fail(409,'Submitted or approved timesheet is locked');
-  const next=upsertTaskEntry(sheet?.entries.map(e=>e.toObject())||[],entry);
-  if(!sheet)sheet=new Sheet({tenantId:u.tenantId,employeeId:u.employeeId,weekStart,status:'Draft'});
-  Object.assign(sheet,next,{status:'Draft',approverId:null,rejectReason:''});await sheet.save({session});
-  await audit(u,'logged project work',{taskId:task._id,timesheetId:sheet._id,day,hours:entry.hours},session);return sheet;
+  const sheet=await changeDay(u,req.body.date,session,(entries,day)=>upsertTaskEntry(entries,{day,taskId:task._id,projectId:project._id,project:project.name,task:task.title,start,end,hours,notes}).entries);
+  await audit(u,'logged project work',{taskId:task._id,timesheetId:sheet._id,date:req.body.date,hours},session);return sheet;
  });res.json(result);
  }catch(e){if(e.code===11000)fail(409,'Week changed; refresh and retry');throw e;}
 });

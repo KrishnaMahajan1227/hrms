@@ -1,4 +1,4 @@
-> **Megvica setup** · Open [START-HERE.html](START-HERE.html) locally. Deploy both services. As the designated manager or admin, open Projects & tasks → Megvica setup and review the preview. Use Update assignments for existing V6 imports. Import once is for first setup only.
+> **Megvica project setup** · Open [START-HERE.html](START-HERE.html) locally. After deploying both services, sign in as the designated company manager or administrator and open Projects & tasks → Megvica setup. Only the confirmed import adds projects.
 
 # HR Suite on Vercel
 

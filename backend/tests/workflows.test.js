@@ -60,22 +60,23 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
   const future = new Date(); future.setDate(future.getDate()+15);
   while ([0,6].includes(future.getDay())) future.setDate(future.getDate()+1);
   const day = future.toLocaleDateString('en-CA');
-  await t.test('draft, reject, revise, approve and lock a weekly timesheet', async () => {
-    const body = { weekStart:day, entries:[{day:0,hours:4,project:'Platform',task:'Review'}], status:'Draft' };
-    const sheet = await call(employee.token,'POST','/timesheets/upsert',body);
-    assert.equal(sheet.status,'Draft');
-    const route = '/timesheets/' + sheet._id + '/status';
-    await call(employee.token,'POST','/timesheets/upsert',{...body,status:'Pending'});
-    await call(manager.token,'PUT',route,{status:'Rejected',rejectReason:'Please add project hours'});
-    await call(employee.token,'POST','/timesheets/upsert',{...body,status:'Pending'});
-    await call(manager.token,'PUT',route,{status:'Approved'});
-    await call(employee.token,'POST','/timesheets/upsert',body,409);
-    await call(other.token,'POST','/timesheets/upsert',body);
-    assert.equal((await call(manager.token,'GET','/timesheets')).length,1);
+  await t.test('a day is saved with start and end times, past days need the manager', async () => {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone:'Asia/Kolkata' });
+    const past = new Date(Date.now()-3*86400000).toLocaleDateString('en-CA', { timeZone:'Asia/Kolkata' });
+    const row = (start,end) => ({start,end,task:'Review',project:'Platform'});
+    const sheet = await call(employee.token,'PUT','/timesheets/day',{date:today,entries:[row('09:00','13:00'),row('14:00','18:30')]});
+    assert.equal(sheet.totalHours,8.5);
+    await call(employee.token,'PUT','/timesheets/day',{date:today,entries:[row('09:00','13:00'),row('12:00','14:00')]},400);
+    await call(employee.token,'PUT','/timesheets/day',{date:past,entries:[row('09:00','10:00')]},409);
+    const request = await call(employee.token,'POST','/timesheets/requests',{dates:[past],reason:'Forgot to fill'},201);
+    await call(hr.token,'PUT','/timesheets/requests/'+request._id,{status:'Approved'},409);
+    assert.equal((await call(manager.token,'GET','/timesheets/requests')).length,1);
+    await call(manager.token,'PUT','/timesheets/requests/'+request._id,{status:'Approved'});
+    await call(employee.token,'PUT','/timesheets/day',{date:past,entries:[row('09:00','10:00')]});
   });
-  await t.test('HR and manager leave decisions charge exactly once', async () => {
+  await t.test('manager leave decision charges exactly once', async () => {
     const row = await call(employee.token,'POST','/leaves',{employeeId:employee.id,startDate:day,endDate:day,reason:'Vacation',leaveType:'casual'},201);
-    await call(hr.token,'PUT','/leaves/'+row._id,{status:'HR_Approved'});
+    await call(hr.token,'PUT','/leaves/'+row._id,{status:'Manager_Approved'},404);
     await call(manager.token,'PUT','/leaves/'+row._id,{status:'Manager_Approved'});
     await call(manager.token,'PUT','/leaves/'+row._id,{status:'Manager_Approved'},409);
     assert.equal((await call(employee.token,'GET','/leaves/balance'))[0].casual,9);
@@ -250,7 +251,7 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     assert.deepEqual(statuses.sort(),[201,409]);
     const row = (await call(employee.token,'GET','/leaves')).find(r => r.reason===halfDay.reason);
     assert.equal(row.chargedDays,0.5);
-    await call(hr.token,'PUT','/leaves/'+row._id,{status:'Rejected',decisionNote:'Please select an available day'});
+    await call(manager.token,'PUT','/leaves/'+row._id,{status:'Rejected',decisionNote:'Please select an available day'});
     assert.equal((await call(employee.token,'GET','/leaves')).find(r=>r._id===row._id).decisionNote,'Please select an available day');
     const holiday = await call(hr.token,'POST','/holidays',{name:'Floating day',date,isOptional:true},201);
     await call(employee.token,'POST','/workplace/requests',{kind:'Optional holiday',holidayId:holiday._id,reason:'Observance'},201);
@@ -424,7 +425,7 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     const row=await call(person.token,'POST','/leaves',form,201);
     await call(other.token,'POST','/leaves/'+row._id+'/withdraw',{},409);
     await call(person.token,'POST','/leaves/'+row._id+'/withdraw',{});
-    await call(hr.token,'PUT','/leaves/'+row._id,{status:'HR_Approved'},409);
+    await call(hr.token,'PUT','/leaves/'+row._id,{status:'HR_Approved'},400);
     await call(person.token,'POST','/leaves',form,201);
     assert.equal((await call(person.token,'GET','/leaves/balance'))[0].casual,10);
     const clockOut=new Date(Date.now()-48*3600000);
@@ -629,17 +630,13 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     assert(!(await call(other.token,'GET','/projects')).tasks.some(t=>t._id===task._id));
     await call(other.token,'PUT','/projects/tasks/'+task._id+'/worklog',{date:start,hours:2},403);
     const path='/projects/tasks/'+task._id+'/worklog';
-    const original=await call(worker.token,'PUT',path,{date:start,hours:2,notes:'Initial'});
-    const updated=await call(worker.token,'PUT',path,{date:start,hours:3,notes:'Revised'});
+    const workDay=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+    const original=await call(worker.token,'PUT',path,{date:workDay,start:'09:00',end:'11:00',notes:'Initial'});
+    const updated=await call(worker.token,'PUT',path,{date:workDay,start:'09:00',end:'12:00',notes:'Revised'});
     assert.equal(original._id,updated._id);assert.equal(updated.totalHours,3);
     assert.equal(updated.entries.filter(e=>e.taskId===task._id).length,1);
     await call(worker.token,'PATCH','/projects/tasks/'+task._id+'/status',{status:'In Progress',progress:50});
     const view=await call(projectManager.token,'GET','/projects');assert.equal(view.tasks.find(t=>t._id===task._id).actualHours,3);
-    await call(worker.token,'POST','/timesheets/upsert',{weekStart:updated.weekStart,entries:updated.entries,status:'Pending',revision:updated.updatedAt});
-    await call(worker.token,'PUT',path,{date:start,hours:4},409);
-    await call(projectManager.token,'POST','/timesheets/bulk-approve',{ids:[updated._id]});
-    const sheet=(await call(worker.token,'GET','/timesheets?weekStart='+encodeURIComponent(updated.weekStart)))[0];
-    assert.equal(sheet.status,'Approved');assert.equal(sheet.totalHours,3);
   });
   await t.test('password change, role access, account suspension and logout',async () => {
     await call(employee.token,'GET','/workplace/directory',undefined,403);

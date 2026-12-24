@@ -1,914 +1,263 @@
-import {
-  Plus,
-  Trash2,
-  ChevronLeft,
-  ChevronRight,
-  CalendarDays,
-  CheckCircle2,
-  Clock3,
-  Inbox,
-} from 'lucide-react';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import useQuietRefresh from '../components/useQuietRefresh';
 import axios from 'axios';
+import { ChevronLeft, ChevronRight, Lock, Plus, Trash2 } from 'lucide-react';
 import { apiBase } from '../api';
-import StaffProfile from '../components/StaffProfile';
-import ProtectedRoute from '../components/ProtectedRoute';
 import { AuthContext } from '../context/authContext';
+import ProtectedRoute from '../components/ProtectedRoute';
+import ProjectDialog from '../components/ProjectDialog';
+import StaffProfile from '../components/StaffProfile';
+import TimeRange from '../components/TimeRange';
+import useQuietRefresh from '../components/useQuietRefresh';
+import { duration, hoursBetween, timeLabel } from '../components/time';
 import '../styles/TimesheetPage.css';
+import '../styles/projects.css';
 
 const url = apiBase + '/api/timesheets';
-const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const fields = ['project', 'task', 'hours', 'notes'];
-const labels = {
-  project: 'Project',
-  task: 'Task',
-  hours: 'Hours',
-  notes: 'Notes',
-};
-const blank = (day) => ({ day, project: '', task: '', hours: '', notes: '' });
-const localDate = (date) =>
-  [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, '0'),
-    String(date.getDate()).padStart(2, '0'),
-  ].join('-');
-function shift(date, days) {
-  const result = new Date(date + 'T12:00:00');
-  result.setDate(result.getDate() + days);
-  return localDate(result);
-}
-function monday(date) {
-  const daysSinceMonday = (new Date(date + 'T12:00:00').getDay() + 6) % 7;
-  return shift(date, -daysSinceMonday);
-}
-const displayDate = (date) =>
-  new Date(date + 'T12:00:00').toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-  });
-function weekEntries(saved = []) {
-  return days.flatMap((_, day) => {
-    const rows = saved.filter((row) => row.day === day);
-    return rows.length ? rows.map((row) => ({ ...row, hours: String(row.hours || '') })) : [blank(day)];
-  });
-}
-const hoursLabel = (hours) => Number(Number(hours || 0).toFixed(2)) + ' h';
-const billedLabel = (rows = []) =>
-  rows.some((r) => r.billedHours != null)
-    ? ' · Billed ' + hoursLabel(rows.reduce((t, r) => t + Math.min(Number(r.billedHours || 0), Number(r.hours || 0)), 0))
-    : '';
-function LoggedEntries({ entries = [], chosenDay = -1 }) {
-  const visible = entries.filter(
-    (r) =>
-      (chosenDay === -1 || r.day === chosenDay) &&
-      (Number(r.hours) > 0 || r.project || r.task || r.notes),
-  );
-  if (!visible.length)
-    return (
-      <p className="ts-empty">No time logged for {chosenDay < 0 ? 'this week' : days[chosenDay]}.</p>
-    );
-  return visible.map((e, i) => (
-    <div className="ts-detail" key={i}>
-      <strong>{days[e.day]}</strong>
-      <span>{[e.project, e.task, e.notes].filter(Boolean).join(' · ') || 'Hours logged'}</span>
-      <b>{hoursLabel(e.hours) + billedLabel([e])}</b>
+const iso = (d) => d.toLocaleDateString('en-CA');
+const move = (date, n) => { const d = new Date(date + 'T12:00:00'); d.setDate(d.getDate() + n); return iso(d); };
+const dayIndex = (date) => (new Date(date + 'T12:00:00').getDay() + 6) % 7;
+const nice = (date) => new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
+const message = (e) => e.response?.data?.message || e.message || 'Something went wrong.';
+const sum = (rows) => rows.reduce((t, r) => t + Number(r.hours || 0), 0);
+const dayRows = (sheet, date) => (sheet?.entries || [])
+  .filter((e) => e.day === dayIndex(date) && (e.hours > 0 || e.task || e.notes))
+  .sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+let nextKey = 0;
+const withKey = (row) => ({ ...row, key: ++nextKey, other: !row.taskId && Boolean(row.task) });
+const billed = (rows) => rows.some((r) => r.billedHours != null) ? ', billable ' + duration(rows.reduce((t, r) => t + (r.billedHours || 0), 0)) : '';
+
+function Entries({ rows }) {
+  return rows.map((r, i) => (
+    <div className="td-line" key={i}>
+      <b>{r.start ? timeLabel(r.start) + ' to ' + timeLabel(r.end) : 'No time given'}</b>
+      <span>{[r.project, r.task].filter(Boolean).join(': ')}{r.notes && <small>{r.notes}</small>}</span>
+      <b>{duration(r.hours)}</b>
     </div>
   ));
 }
 
-function Status({ value }) {
-  return <span className={'status-pill ' + value}>{value}</span>;
+function RequestDialog({ date, today, close, done }) {
+  const past = date < today ? date : move(today, -1);
+  const [dates, setDates] = useState([past]);
+  const [extra, setExtra] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function send(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await axios.post(url + '/requests', { dates, reason });
+      done('Request sent to your manager.');
+    } catch (err) {
+      setError(message(err));
+      setBusy(false);
+    }
+  }
+  return (
+    <ProjectDialog close={close} preventClose={busy}>
+      <form className="pm-modal" onSubmit={send}>
+        <header><h2 id="project-dialog-title">Request changes</h2><button type="button" onClick={close} aria-label="Close">×</button></header>
+        <div className="pm-form-body">
+          {error && <p className="pm-alert" role="alert">{error}</p>}
+          <label className="pm-field"><span>Add another day</span>
+            <input type="date" max={move(today, -1)} value={extra} onChange={(e) => {
+              setExtra(e.target.value);
+              if (e.target.value && e.target.value < today) setDates((d) => [...new Set([...d, e.target.value])].sort());
+            }} />
+          </label>
+          <div className="td-chips">
+            {dates.map((d) => <button type="button" key={d} aria-label={'Remove ' + nice(d)} onClick={() => setDates(dates.filter((x) => x !== d))}>{nice(d)} ×</button>)}
+          </div>
+          <label className="pm-field"><span>Why do you need to change it?</span>
+            <textarea required rows={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+        </div>
+        <footer><button type="button" onClick={close}>Cancel</button><button className="pm-primary" disabled={busy || !dates.length}>Send request</button></footer>
+      </form>
+    </ProjectDialog>
+  );
 }
 
-function TimesheetWorkspace() {
+function Workspace() {
   const { user } = useContext(AuthContext);
   const [params, setParams] = useSearchParams();
   const canReview = ['Admin', 'HR', 'Manager'].includes(user.role);
   const mine = !canReview || params.get('view') === 'mine';
-  const history = useRef(new Map());
-  const [week, setWeek] = useState(() => monday(localDate(new Date())));
-  const [chosenDay, pickDay] = useState(-1);
-  const [taskError, warn] = useState('');
-  const [stage, filterStage] = useState('');
+  const [date, setDate] = useState(() => iso(new Date()));
+  const [data, setData] = useState(null);
   const [rows, setRows] = useState([]);
-  const [tasks, setTasks] = useState([]);
-  const [selected, setSelected] = useState([]);
-  const [entries, setEntries] = useState(weekEntries);
-  const [employee, setEmployee] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [loadAttempt, retry] = useState(0);
   const [dirty, setDirty] = useState(false);
-  useEffect(() => {
-    if (!dirty) return;
-    const prompt = (e) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', prompt);
-    return () => window.removeEventListener('beforeunload', prompt);
-  }, [dirty]);
-  const [rejectId, setRejectId] = useState(null);
-  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState('');
 
+  const load = useCallback(async (signal) => {
+    if (mine && !user.employeeId) return;
+    const get = (path, query) => axios.get(path, { params: query, signal, fresh: true }).then((r) => r.data);
+    const weekStart = move(date, -dayIndex(date));
+    const [sheets, access, tasks, requests] = await Promise.all([
+      get(url, { weekStart, employeeId: mine ? user.employeeId : undefined }),
+      get(url + '/open'),
+      mine ? get(apiBase + '/api/projects/my-tasks') : [],
+      mine ? [] : get(url + '/requests'),
+    ]);
+    if (signal?.aborted) return;
+    setData({ date, mine, sheets, access, tasks, requests });
+    if (mine) setRows(dayRows(sheets[0], date).map(withKey));
+  }, [date, mine, user.employeeId]);
   useEffect(() => {
-    if (!mine || !user.employeeId) return;
-    const ctrl = new AbortController();
-    warn('');
-    setTasks([]);
-    axios
-      .get(apiBase + '/api/projects/my-tasks', { signal: ctrl.signal, fresh:loadAttempt>0 })
-      .then((r) => setTasks(r.data))
-      .catch(() => {
-        if (!ctrl.signal.aborted) warn('Assigned tasks could not be loaded. Reload the week to retry.');
-      });
-    return () => ctrl.abort();
-  }, [mine, user.employeeId, week, loadAttempt]);
-  const cacheKey = [user._id, mine, week].join('/');
-  useEffect(() => {
-    const request = new AbortController();
-    const cached = history.current.get(cacheKey);
-    setLoading(true);
-    filterStage('');
-    pickDay(-1);
-    setLoaded(Boolean(cached));
-    setRows(cached || []);
-    setEntries(weekEntries(mine ? cached?.[0]?.entries : []));
+    const c = new AbortController();
+    setError('');
     setDirty(false);
-    setMessage('');
-    setError('');
-    setRejectId(null);
-    setReason('');
-    setEmployee('');
-    setSelected([]);
-    const query = { weekStart: week };
-    if (mine && user.employeeId) query.employeeId = user.employeeId;
-    async function load() {
-      try {
-        if (mine && !user.employeeId)
-          throw new Error('Ask HR to link your employee profile to use weekly timesheets.');
-        const response = await axios.get(url, {
-          params: query, fresh:loadAttempt>0,
-          signal: request.signal,
-        });
-        if (request.signal.aborted) return;
-        if (history.current.size >= 8) history.current.delete(history.current.keys().next().value);
-        history.current.set(cacheKey, response.data);
-        setRows(response.data);
-        setEntries(weekEntries(mine ? response.data[0]?.entries : []));
-        setLoaded(true);
-      } catch (e) {
-        if (!request.signal.aborted)
-          setError(e.response?.data?.message || e.message || 'Unable to load this week.');
-      } finally {
-        if (!request.signal.aborted) setLoading(false);
-      }
-    }
-    load();
-    return () => request.abort();
-  }, [week, mine, user.employeeId, loadAttempt, cacheKey]);
+    load(c.signal).catch((e) => !c.signal.aborted && setError(message(e)));
+    return () => c.abort();
+  }, [load]);
+  useQuietRefresh(() => load().catch(() => {}), !dirty && !busy && !asking);
 
-  const background = useRef(null);
-  function cancelBackground() {
-    background.current?.abort();
-  }
-  useEffect(() => cancelBackground, [week, mine]);
-  useQuietRefresh(
-    async () => {
-      cancelBackground();
-      const request = new AbortController();
-      background.current = request;
-      try {
-        const { data } = await axios.get(url, {
-          params: {
-            weekStart: week,
-            employeeId: mine ? user.employeeId : undefined,
-          },
-          signal: request.signal,
-        });
-        if (request.signal.aborted) return;
-        history.current.set(cacheKey, data);
-        setRows(data);
-        if (mine)
-          axios
-            .get(apiBase + '/api/projects/my-tasks', { signal: request.signal })
-            .then((r) => setTasks(r.data))
-            .catch(() => {});
-        if (mine) setEntries(weekEntries(data[0]?.entries));
-      } catch (e) {
-        if (!request.signal.aborted)
-          setError(e.response?.data?.message || 'Could not check for timesheet updates.');
-      }
-    },
-    loaded && !loading && !dirty && !saving && !rejectId && !selected.length,
-  );
-  const sheet = mine ? rows[0] : null;
-  const status = sheet?.status || 'Draft';
-  // Pre-fill every currently assigned task that overlaps the selected week.
-  // Empty suggestions are display-only until the employee records hours or notes.
-  useEffect(() => {
-    if (!mine || !loaded || loading || dirty || saving || ['Approved', 'Pending'].includes(status))
-      return;
-    setEntries((prev) => {
-      let result = [...prev];
-      const weekEnd = shift(week, 6),
-        now = localDate(new Date());
-      for (const task of tasks) {
-        const start = task.startDate?.slice(0, 10) || week,
-          end = task.dueDate?.slice(0, 10) || weekEnd;
-        if (
-          start > weekEnd ||
-          end < week ||
-          task.status === 'Completed' || task.historyOnly ||
-          (!task.plannedDates?.length && result.some((r) => r.taskId === task._id))
-        )
-          continue;
-        const chosen =
-          now >= week && now <= weekEnd && now >= start && now <= end
-            ? now
-            : start > week
-              ? start
-              : week;
-        // A dated plan is suggested only on its scheduled days through today.
-        // Empty suggestions stay out of the database and out of hour totals.
-        const dates = task.plannedDates?.length
-          ? task.plannedDates.filter(d => d >= week && d <= weekEnd && d <= now)
-          : [chosen];
-        for (const workDay of dates) {
-          const day = (new Date(workDay + 'T12:00:00').getDay() + 6) % 7;
-          if (result.some(r => r.day === day && r.taskId === task._id)) continue;
-          const row = {
-            ...blank(day),
-            taskId: task._id,
-            projectId: task.projectId,
-            project: task.project,
-            task: task.title,
-          };
-          const replace = result.findIndex(
-            (r) => r.day === day && !r.taskId && !r.project && !r.task && !r.hours && !r.notes,
-          );
-          if (replace >= 0) result[replace] = row;
-          else if (result.length < 100) result.push(row);
-        }
-      }
-      return result.sort((a, b) => a.day - b.day);
-    });
-  }, [tasks, week, mine, loaded, loading, dirty, saving, status]);
-  const submitted = ['Approved', 'Pending'].includes(status);
-  const locked = loading || !loaded || saving || submitted;
-  const total = entries.reduce((sum, row) => sum + Number(row.hours || 0), 0);
-  const teamRows = rows.filter((r) => r.employeeId?._id !== user.employeeId);
-  const reviewRows = teamRows
-    .filter((r) => !stage || r.status === stage)
-    .filter((row) => !employee || row.employeeId?._id === employee)
-    .sort(
-      (a, b) =>
-        Number(b.status === 'Pending') - Number(a.status === 'Pending') ||
-        (a.employeeId?.name || '').localeCompare(b.employeeId?.name || ''),
-    );
-  const people = [
-    ...new Map(
-      teamRows
-        .filter((row) => row.employeeId)
-        .map((row) => [row.employeeId._id, row.employeeId.name || 'Employee']),
-    ),
-  ].sort((a, b) => a[1].localeCompare(b[1]));
-  function update(next) {
-    cancelBackground();
-    setEntries(next);
-    setDirty(true);
-    setMessage('');
-  }
-  function mayLeaveWeek() {
-    return !dirty || window.confirm('Discard unsaved changes to this week?');
-  }
-  function changeWeek(value) {
-    if (value && monday(value) !== week && mayLeaveWeek()) setWeek(monday(value));
-  }
-  async function save(nextStatus) {
-    if (locked) return;
+  const ready = data?.date === date && data?.mine === mine;
+  const today = data?.access.today || iso(new Date());
+  const unlocked = data?.access.unlocked.includes(date);
+  const open = ready && (date === today || unlocked);
+  const leave = () => !dirty || window.confirm('Discard unsaved changes?');
+  const go = (value) => { if (value && value <= today && leave()) { setDate(value); setNotice(''); } };
+  const change = (next) => { setRows(next); setDirty(true); setNotice(''); };
+  const patch = (key, values) => change(rows.map((r) => (r.key === key ? { ...r, ...values } : r)));
+  const total = rows.reduce((t, r) => t + (r.start || r.end ? hoursBetween(r.start, r.end) : Number(r.hours || 0)), 0);
+  const tasks = (data?.tasks || []).filter((t) => t.status !== 'Completed' &&
+    (!(t.historyOnly || t.plannedDates?.length) || (date >= t.startDate.slice(0, 10) && date <= t.dueDate.slice(0, 10))));
+
+  async function run(fn, done) {
+    setBusy(true);
     setError('');
-    setMessage('');
-    const daily = Array(7).fill(0);
-    if (
-      entries.some(
-        (r) => r.hours !== '' && (!Number.isFinite(+r.hours) || +r.hours < 0 || +r.hours > 24),
-      )
-    ) {
-      setError('Enter hours between 0 and 24.');
-      return;
-    }
-    const filled = entries.filter(
-      (row) => Number(row.hours) > 0 || row.notes || (!row.taskId && (row.project || row.task)),
-    );
-    const data = (filled.length ? filled : [blank(0)]).map((row) => ({
-      ...row,
-      hours: Number(row.hours || 0),
-    }));
-    data.forEach((row) => {
-      daily[row.day] += row.hours;
-    });
-    if (
-      data.some((row) => !Number.isFinite(row.hours) || row.hours < 0) ||
-      daily.some((sum) => sum > 24)
-    ) {
-      setError('Each day must total between 0 and 24 hours.');
-      return;
-    }
-    if (nextStatus === 'Pending' && total <= 0) {
-      setError('Enter hours before submitting this week.');
-      return;
-    }
-    cancelBackground();
-    setSaving(true);
+    setNotice('');
     try {
-      const { data: result } = await axios.post(url + '/upsert', {
-        weekStart: week,
-        entries: data,
-        status: nextStatus,
-        revision: sheet?.updatedAt || '',
-      });
-      history.current.clear();
-      history.current.set(cacheKey, [result]);
-      setRows([result]);
-      setEntries(weekEntries(result.entries));
+      await fn();
       setDirty(false);
-      setMessage(nextStatus === 'Draft' ? 'Draft saved.' : 'Week submitted for review.');
+      await load();
+      setNotice(done);
     } catch (e) {
-      setError(e.response?.data?.message || 'Unable to save this week.');
-    } finally {
-      setSaving(false);
+      setError(message(e));
     }
+    setBusy(false);
   }
-  async function decide(id, nextStatus) {
-    cancelBackground();
-    setSaving(true);
-    setError('');
-    setMessage('');
-    try {
-      const { data: result } = await axios.put(url + '/' + id + '/status', {
-        status: nextStatus,
-        rejectReason: nextStatus === 'Rejected' ? reason.trim() : '',
-      });
-      history.current.clear();
-      setRows((previous) =>
-        previous.map((row) =>
-          row._id === id
-            ? {
-                ...row,
-                status: result.status,
-                rejectReason: result.rejectReason,
-              }
-            : row,
-        ),
-      );
-      setSelected((prev) => prev.filter((item) => item !== id));
-      setRejectId(null);
-      setReason('');
-      setMessage(nextStatus === 'Approved' ? 'Timesheet approved.' : 'Timesheet returned to employee.');
-    } catch (e) {
-      setError(e.response?.data?.message || 'Unable to record this decision.');
-    } finally {
-      setSaving(false);
-    }
+  const save = (e) => {
+    e.preventDefault();
+    run(() => axios.put(url + '/day', { date, revision: data.sheets[0]?.updatedAt || '', entries: rows }), 'Saved. Total ' + duration(total) + '.');
+  };
+  function decide(id, status) {
+    const decisionNote = status === 'Rejected' ? window.prompt('Reason for rejection') : '';
+    if (status === 'Rejected' && !decisionNote?.trim()) return;
+    run(() => axios.put(url + '/requests/' + id, { status, decisionNote }), 'Decision saved.');
   }
 
-  async function approveSelected() {
-    if (!selected.length || saving || loading) return;
-    cancelBackground();
-    setSaving(true);
-    setError('');
-    try {
-      await axios.post(url + '/bulk-approve', { ids: selected });
-      setRows((prev) => prev.map((r) => (selected.includes(r._id) ? { ...r, status: 'Approved' } : r)));
-      setSelected([]);
-      setMessage('Selected timesheets approved.');
-      history.current.clear();
-    } catch (e) {
-      setError(e.response?.data?.message || 'Unable to approve selected sheets');
-    } finally {
-      setSaving(false);
-    }
-  }
-  const eligible = reviewRows.filter(
-    (r) => r.status === 'Pending' && r.employeeId?._id !== user.employeeId,
-  );
-  // Employees pick from what their Manager or TL assigned. Others keep free text if they have no tasks.
-  const useLists = tasks.length > 0;
-  // A row typed by hand (now or saved earlier) stays a text box.
-  const typed = (row) => row.manual || (!row.taskId && !row.projectId && Boolean(row.project || row.task));
-  const patchRow = (index, changes) =>
-    update(entries.map((row, i) => (i === index ? { ...row, ...changes } : row)));
-  const OWN = '__own';
-  const openTasks = (row) => {
-    const date = shift(week, row.day);
-    return tasks.filter(
-      (t) =>
-        t.status !== 'Completed' &&
-        (!(t.historyOnly || t.plannedDates?.length) ||
-          (date >= t.startDate.slice(0, 10) && date <= t.dueDate.slice(0, 10))),
-    );
-  };
-  const chooseProject = (index, id) => {
-    if (id === OWN) return patchRow(index, { manual: true, ownTask: false, projectId: undefined, project: '', taskId: undefined, task: '' });
-    const project = tasks.find((t) => t.projectId === id)?.project || '';
-    update(
-      entries.map((row, i) =>
-        i === index ? { ...row, manual: false, ownTask: false, projectId: id || undefined, project, taskId: undefined, task: '' } : row,
-      ),
-    );
-  };
-  const chooseTask = (index, id) => {
-    if (id === OWN) return patchRow(index, { ownTask: true, taskId: undefined, task: '' });
-    const task = tasks.find((t) => t._id === id);
-    update(
-      entries.map((r, i) =>
-        i === index
-          ? {
-              ...r,
-              taskId: task?._id || undefined,
-              projectId: task?.projectId || r.projectId,
-              project: task?.project || r.project,
-              task: task?.title || '',
-            }
-          : r,
-      ),
-    );
-  };
-  if (mine && !user.employeeId && canReview)
-    return (
-      <section className="ts-pro">
-        <h1>My timesheet</h1>
-        <StaffProfile />
-      </section>
-    );
+  if (mine && !user.employeeId)
+    return <section className="ts-pro"><h1>My timesheet</h1>{canReview ? <StaffProfile /> : <p>Ask HR to link your employee profile.</p>}</section>;
+  const team = ready && !mine ? data.sheets.map((s) => ({ id: s._id, name: s.employeeId?.name || 'Employee', rows: dayRows(s, date) })).filter((s) => s.rows.length) : [];
+
   return (
-    <section className="ts-pro">
+    <section className="ts-pro td">
       <header className="ts-heading">
         <div>
           <h1>{mine ? 'My timesheet' : 'Team timesheets'}</h1>
-          <p>
-            {mine
-              ? 'Log time by day and submit your week for review.'
-              : 'Check hours, review work and approve submitted weeks.'}
-          </p>
+          <p>{mine ? 'Add your start and end time. Each day stays open until midnight.' : 'See what your team did on a day.'}</p>
         </div>
         {canReview && (
           <div className="ts-tabs" aria-label="Timesheet view">
-            {[
-              [false, 'Team timesheets'],
-              [true, 'My timesheet'],
-            ].map(([personal, label]) => (
-              <button
-                key={label}
-                disabled={saving}
-                aria-pressed={mine === personal}
-                onClick={() => {
-                  if (personal !== mine && mayLeaveWeek())
-                    setParams(personal ? { view: 'mine' } : {}, {
-                      replace: true,
-                    });
-                }}
-              >
-                {label}
-              </button>
+            {[[false, 'Team'], [true, 'Mine']].map(([own, label]) => (
+              <button key={label} aria-pressed={mine === own} onClick={() => leave() && setParams(own ? { view: 'mine' } : {}, { replace: true })}>{label}</button>
             ))}
           </div>
         )}
       </header>
-      <div className="ts-panel">
-        <div className="ts-toolbar">
-          <div>
-            <h2>
-              <CalendarDays size={18} /> {mine ? 'Week overview' : 'Review period'}
-            </h2>
-            <span>
-              {displayDate(week)} – {displayDate(shift(week, 6))}, {shift(week, 6).slice(0, 4)}
-            </span>
-          </div>
-          {mine && loaded && <Status value={status} />}
-          <div className="ts-week">
-            <button disabled={saving} onClick={() => changeWeek(localDate(new Date()))}>
-              This week
-            </button>
-            <button
-              aria-label="Previous week"
-              disabled={saving}
-              onClick={() => changeWeek(shift(week, -7))}
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <input
-              type="date"
-              aria-label="Week containing"
-              value={week}
-              disabled={saving}
-              onChange={(e) => changeWeek(e.target.value)}
-            />
-            <button aria-label="Next week" disabled={saving} onClick={() => changeWeek(shift(week, 7))}>
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        </div>
-        {error && (
-          <div
-            className="ts-feedback ts-error"
-            role="alert"
-            ref={(el) => el?.scrollIntoView({ block: 'nearest' })}
-          >
-            {error}{' '}
-            {!loading && (
-              <button
-                onClick={() => {
-                  if (mayLeaveWeek()) retry((n) => n + 1);
-                }}
-              >
-                Reload week
-              </button>
-            )}
-          </div>
-        )}
-        {message && (
-          <p className="ts-feedback" role="status">
-            {message}
-          </p>
-        )}
-        {loading && !loaded && (
-          <div className="route-placeholder" role="status" aria-label="Opening week" />
-        )}
-        {loaded && mine && (
-          <>
-            <div className="week-strip" aria-label="Filter entries by day">
-              <button aria-pressed={chosenDay === -1} onClick={() => pickDay(-1)}>
-                Full week<b>{hoursLabel(total)}</b>
-              </button>
-              {days.map((d, i) => (
-                <button key={d} aria-pressed={chosenDay === i} onClick={() => pickDay(i)}>
-                  {d} {shift(week, i).slice(-2)}
-                  <b>
-                    {hoursLabel(
-                      entries.filter((r) => r.day === i).reduce((t, r) => t + Number(r.hours || 0), 0),
-                    )}
-                  </b>
-                </button>
-              ))}
-            </div>
-            {sheet?.rejectReason && (
-              <p className="ts-feedback ts-error">Reviewer feedback · {sheet.rejectReason}</p>
-            )}
-            {taskError && <p className="ts-feedback ts-error">{taskError}</p>}
-            {tasks.length > 0 && !locked && !entries.some(r => r.notes?.startsWith('Suggested • ')) && (
-              <div className="ts-feedback">
-                Pick an assigned project and task, or choose “Type my own”.
-              </div>
-            )}
-            {!submitted && entries.some(r => r.notes?.startsWith('Suggested • ')) && (
-              <div className="ts-feedback">
-                Website notes are suggestions. Check the dates, edit the notes and enter verified hours.
-                Delete any entries that do not apply. Only submit after reviewing the entire week.
-              </div>
-            )}
-            {submitted ? (
-              <div className="ts-submitted">
-                <LoggedEntries entries={entries} chosenDay={chosenDay} />
-              </div>
-            ) : (
-              <>
-                <div className="ts-grid-head" aria-hidden="true">
-                  <span>Day</span>
-                  {fields.map((f) => (
-                    <span key={f}>{labels[f]}</span>
-                  ))}
-                  <span>Actions</span>
-                </div>
-                {entries.map((row, index) => {
-                  if (chosenDay !== -1 && row.day !== chosenDay) return null;
-                  const assignment = row.taskId && tasks.find(t => t._id === row.taskId);
-                  const workDate = shift(week,row.day);
-                  const step = assignment?.plan?.split('\n').find(line => line.startsWith(workDate + ' '));
-                  const first = entries[index - 1]?.day !== row.day;
-                  const last = entries[index + 1]?.day !== row.day;
-                  return (
-                    <div
-                      className={'ts-entry' + (assignment?.historyOnly || assignment?.plannedDates?.length ? ' ts-planned' : '')}
-                      key={row.day + '-' + index}
-                      role="group"
-                      aria-label={days[row.day] + ' entry'}
-                    >
-                      <div className="ts-day">
-                        <strong>{days[row.day]}</strong>
-                        <small>{displayDate(shift(week, row.day))}</small>
-                      </div>
-                      {fields.map((field) => (
-                        <label key={field} className={'ts-field ts-' + field}>
-                          <span>{labels[field]}</span>
-                          {field === 'project' && !locked && useLists && !typed(row) ? (
-                            <select
-                              aria-label={days[row.day] + ' project'}
-                              value={row.projectId || ''}
-                              onChange={(e) => chooseProject(index, e.target.value)}
-                            >
-                              <option value="">{row.projectId ? 'Select project' : row.project || 'Select project'}</option>
-                              {row.projectId && !openTasks(row).some((t) => t.projectId === row.projectId) && (
-                                <option value={row.projectId}>{row.project}</option>
-                              )}
-                              {[...new Map(openTasks(row).map((t) => [t.projectId, t.project]))].map(([value, name]) => (
-                                <option key={value} value={value}>{name}</option>
-                              ))}
-  <option value={OWN}>+ Type my own</option>
-                            </select>
-                          ) : field === 'task' && !locked && useLists && !typed(row) && !row.ownTask && !(row.projectId && !row.taskId && row.task) ? (
-                            <select
-                              aria-label={days[row.day] + ' assigned task'}
-                              title={row.task || 'Choose task'}
-                              value={row.taskId || ''}
-                              onChange={(e) => chooseTask(index, e.target.value)}
-                            >
-                              <option value="">{row.taskId ? 'Select task' : row.task || 'Select task'}</option>
-                              {row.taskId && !openTasks(row).some((t) => t._id === row.taskId) && (
-                                <option value={row.taskId}>{row.task}</option>
-                              )}
-                              {openTasks(row)
-                                .filter((t) => !row.projectId || t.projectId === row.projectId)
-                                .map((t) => (
-                                  <option key={t._id} value={t._id}>{t.title}</option>
-                                ))}
-  <option value={OWN}>+ Type my own</option>
-                            </select>
-                          ) : field === 'notes' && (assignment?.historyOnly || assignment?.plannedDates?.length) ? (
-                            <textarea
-                              aria-label={days[row.day] + ' Notes'}
-                              value={row.notes || ''}
-                              placeholder="Work notes"
-                              disabled={locked}
-                              rows={row.notes?.length > 34 ? 3 : 1}
-                              onChange={e=>update(entries.map((r,i)=>i===index?{...r,notes:e.target.value}:r))}
-                            />
-                          ) : (
-                            <input
-                              type={field === 'hours' ? 'number' : 'text'}
-                              min={field === 'hours' ? 0 : undefined}
-                              max={field === 'hours' ? 24 : undefined}
-                              step={field === 'hours' ? 'any' : undefined}
-                              aria-label={days[row.day] + ' ' + labels[field]}
-                              value={row[field] ?? ''}
-                              placeholder={
-                                field === 'hours'
-                                  ? '0'
-                                  : field === 'notes'
-                                    ? 'Optional note'
-                                    : field === 'project'
-                                      ? 'Project name'
-                                      : 'Work description'
-                              }
-                              disabled={locked || (!!row.taskId && ['project', 'task'].includes(field))}
-                              onChange={(e) =>
-                                update(
-                                  entries.map((entry, i) =>
-                                    i === index ? { ...entry, [field]: e.target.value } : entry,
-                                  ),
-                                )
-                              }
-                            />
-                          )}
-                        </label>
-                      ))}
-                      {!locked && (
-                        <div className="ts-row-actions">
-                          {last && (
-                            <button
-                              aria-label={'Add entry for ' + days[row.day]}
-                              title="Add entry"
-                              disabled={entries.length >= 100}
-                              onClick={() => {
-                                update([
-                                  ...entries.slice(0, index + 1),
-                                  blank(row.day),
-                                  ...entries.slice(index + 1),
-                                ]);
-                              }}
-                            >
-                              <Plus size={16} />
-                            </button>
-                          )}
-                          {(!first ||
-                            !last ||
-                            row.taskId ||
-                            row.project ||
-                            row.task ||
-                            row.hours ||
-                            row.notes) && (
-                            <button
-                              aria-label={'Remove entry for ' + days[row.day]}
-                              title="Clear or remove entry"
-                              onClick={() => {
-                                update(
-                                  first && last
-                                    ? entries.map((r, i) => (i === index ? blank(row.day) : r))
-                                    : entries.filter((_, i) => i !== index),
-                                );
-                              }}
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {step && <div className="ts-plan-step"><b>Plan</b> {step.slice(10).replace(/^[\s·]+/,'')}</div>}
-                    </div>
-                  );
-                })}
-                <footer className="ts-footer">
-                  <strong>
-                    <Clock3 size={16} /> {hoursLabel(total)}{' '}
-                    <small>{billedLabel(entries)}{dirty ? ' · Unsaved changes' : ' · Week total'}</small>
-                  </strong>
-                  <button disabled={locked} onClick={() => save('Draft')}>
-                    Save draft
-                  </button>
-                  <button className="ts-primary" disabled={locked} onClick={() => save('Pending')}>
-                    Submit week
-                  </button>
-                </footer>
-              </>
-            )}
-          </>
-        )}
-        {loaded && !mine && (
-          <>
-            <div className="ts-stats">
-              <div>
-                <Inbox size={19} />
-                <span>Awaiting review</span>
-                <b>
-                  {
-                    teamRows.filter(
-                      (r) => r.status === 'Pending' && r.employeeId?._id !== user.employeeId,
-                    ).length
-                  }
-                </b>
-              </div>
-              <div>
-                <CheckCircle2 size={19} />
-                <span>Approved</span>
-                <b>{teamRows.filter((r) => r.status === 'Approved').length}</b>
-              </div>
-              <div>
-                <Clock3 size={19} />
-                <span>Approved hours</span>
-                <b>
-                  {hoursLabel(
-                    teamRows.reduce((sum, r) => sum + (r.status === 'Approved' ? r.totalHours : 0), 0),
-                  )}
-                </b>
-              </div>
-            </div>
-            <div className="ts-review-tools">
-              <label>
-                Status{' '}
-                <select
-                  value={stage}
-                  onChange={(e) => {
-                    filterStage(e.target.value);
-                    setSelected([]);
-                    setRejectId(null);
-                    setReason('');
-                  }}
-                >
-                  <option value="">All statuses</option>
-                  {['Pending', 'Approved', 'Rejected', 'Draft'].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </label>
-              {eligible.length > 0 && (
-                <div>
-                  <button
-                    disabled={saving}
-                    onClick={() => {
-                      cancelBackground();
-                      setSelected(selected.length ? [] : eligible.slice(0, 100).map((r) => r._id));
-                    }}
-                  >
-                    {selected.length ? 'Clear selection' : 'Select pending'}
-                  </button>{' '}
-                  <button
-                    className="ts-primary"
-                    disabled={saving || !selected.length}
-                    onClick={approveSelected}
-                  >
-                    Approve selected ({selected.length})
-                  </button>
-                </div>
-              )}
-              <label>
-                Employee{' '}
-                <select
-                  value={employee}
-                  disabled={saving}
-                  onChange={(e) => {
-                    setEmployee(e.target.value);
-                    setSelected([]);
-                    setRejectId(null);
-                    setReason('');
-                  }}
-                >
-                  <option value="">All employees</option>
-                  {people.map(([id, name]) => (
-                    <option value={id} key={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {reviewRows.length === 0 && (
-              <p className="ts-empty">
-                {employee || stage
-                  ? 'No timesheets match these filters.'
-                  : 'No timesheets for this week.'}
-              </p>
-            )}
-            {reviewRows.map((row) => (
-              <article key={row._id} className="ts-review">
-                <div className="ts-review-line">
-                  {row.status === 'Pending' && row.employeeId?._id !== user.employeeId && (
-                    <input
-                      disabled={saving || (!selected.includes(row._id) && selected.length >= 100)}
-                      type="checkbox"
-                      aria-label={'Select ' + row.employeeId?.name}
-                      checked={selected.includes(row._id)}
-                      onChange={(e) =>
-                        setSelected((prev) =>
-                          e.target.checked ? [...prev, row._id] : prev.filter((id) => id !== row._id),
-                        )
-                      }
-                    />
-                  )}
-                  <strong>{row.employeeId?.name || 'Employee'}</strong>
-                  <span>{hoursLabel(row.totalHours) + billedLabel(row.entries)}</span>
-                  <Status value={row.status} />
-                </div>
-                <details>
-                  <summary>View entries</summary>
-                  <LoggedEntries entries={row.entries} />
-                </details>
-                {row.rejectReason && <p className="ts-reason">Reviewer feedback · {row.rejectReason}</p>}
-                {row.status === 'Pending' &&
-                  row.employeeId?._id !== user.employeeId &&
-                  (rejectId === row._id ? (
-                    <form
-                      className="ts-decision"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (reason.trim()) decide(row._id, 'Rejected');
-                      }}
-                    >
-                      <label>
-                        Reason for rejection
-                        <input
-                          required
-                          autoFocus
-                          value={reason}
-                          onChange={(e) => setReason(e.target.value)}
-                        />
-                      </label>
-                      <button disabled={saving || !reason.trim()}>Confirm rejection</button>
-                      <button type="button" disabled={saving} onClick={() => setRejectId(null)}>
-                        Cancel
-                      </button>
-                    </form>
-                  ) : (
-                    <div className="ts-review-actions">
-                      <button
-                        disabled={saving}
-                        className="ts-primary"
-                        onClick={() => decide(row._id, 'Approved')}
-                      >
-                        Approve
-                      </button>
-                      <button
-                        disabled={saving}
-                        onClick={() => {
-                          cancelBackground();
-                          setRejectId(row._id);
-                          setReason('');
-                        }}
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  ))}
-              </article>
-            ))}
-          </>
-        )}
+      <div className="td-nav">
+        <button aria-label="Previous day" onClick={() => go(move(date, -1))}><ChevronLeft size={18} /></button>
+        <input type="date" aria-label="Date" max={today} value={date} onChange={(e) => go(e.target.value)} />
+        <button aria-label="Next day" disabled={date >= today} onClick={() => go(move(date, 1))}><ChevronRight size={18} /></button>
+        <button disabled={date === today} onClick={() => go(today)}>Today</button>
+        <strong>{nice(date)}</strong>
       </div>
+      {error && <p className="ts-feedback ts-error" role="alert">{error}</p>}
+      {notice && <p className="ts-feedback" role="status">{notice}</p>}
+      {!ready && !error && <p role="status">Opening…</p>}
+
+      {ready && mine && (
+        <>
+          <div className={open ? 'td-state open' : 'td-state'}>
+            <span>{!open ? <><Lock size={15} /> This day is locked.</> : unlocked ? 'Opened by your manager’s approval.' : 'Open for entry until 11:59 PM today.'}</span>
+            <button type="button" onClick={() => setAsking(true)}>Request changes to past days</button>
+          </div>
+          {open ? (
+            <form onSubmit={save}>
+              {rows.map((row) => {
+                const known = tasks.some((t) => t._id === row.taskId);
+                return (
+                  <div className="td-card" key={row.key}>
+                    <TimeRange start={row.start || ''} end={row.end || ''} required={!row.hours || Boolean(row.start)}
+                      onChange={(start, end) => patch(row.key, { start, end })} />
+                    <div className="td-work">
+                      <select aria-label="Task" required value={row.other ? 'other' : row.taskId || ''} onChange={(e) => {
+                        const t = tasks.find((x) => x._id === e.target.value);
+                        patch(row.key, { other: e.target.value === 'other', taskId: t?._id, task: t?.title || '', project: t?.project || '' });
+                      }}>
+                        <option value="">Choose a task</option>
+                        {row.taskId && !known && <option value={row.taskId}>{row.task}</option>}
+                        {tasks.map((t) => <option key={t._id} value={t._id}>{t.project}: {t.title}</option>)}
+                        <option value="other">Other work (type it)</option>
+                      </select>
+                      {row.other && <input aria-label="What did you work on?" placeholder="What did you work on?" required maxLength={160} value={row.task} onChange={(e) => patch(row.key, { task: e.target.value })} />}
+                      <input aria-label="Notes" placeholder="Notes (optional)" maxLength={2000} value={row.notes || ''} onChange={(e) => patch(row.key, { notes: e.target.value })} />
+                      <button type="button" aria-label="Remove entry" title="Remove entry" onClick={() => change(rows.filter((r) => r.key !== row.key))}><Trash2 size={16} /></button>
+                    </div>
+                  </div>
+                );
+              })}
+              <button type="button" className="td-add" onClick={() => change([...rows, withKey({ start: rows.at(-1)?.end || '', end: '', task: '', project: '', notes: '' })])}><Plus size={16} /> Add time entry</button>
+              <footer className="td-total">
+                <strong>Day total: {duration(total)}<small>{billed(rows)}</small></strong>
+                <button className="ts-primary" disabled={busy || !dirty}>Save day</button>
+              </footer>
+            </form>
+          ) : (
+            <div className="td-card">
+              {rows.length ? <Entries rows={rows} /> : <p>No time logged on this day.</p>}
+              <footer className="td-total"><strong>Day total: {duration(sum(rows))}<small>{billed(rows)}</small></strong></footer>
+            </div>
+          )}
+          {data.access.requests.length > 0 && (
+            <details className="td-card">
+              <summary>My change requests ({data.access.requests.length})</summary>
+              {data.access.requests.map((r) => (
+                <p key={r._id}><b>{r.status}</b> for {r.dates.map(nice).join(', ')}. {r.reason}{r.decisionNote && ' (Manager: ' + r.decisionNote + ')'}</p>
+              ))}
+            </details>
+          )}
+        </>
+      )}
+
+      {ready && !mine && (
+        <>
+          {data.requests.map((r) => (
+            <div className="td-card td-request" key={r._id}>
+              <span><b>{r.employeeId?.name}</b> wants to change {r.dates.map(nice).join(', ')}<small>{r.reason}</small></span>
+              <button className="ts-primary" disabled={busy} onClick={() => decide(r._id, 'Approved')}>Approve</button>
+              <button disabled={busy} onClick={() => decide(r._id, 'Rejected')}>Reject</button>
+            </div>
+          ))}
+          {!team.length && <p>No time logged by your team on this day.</p>}
+          {team.map((person) => (
+            <div className="td-card" key={person.id}>
+              <header><h2>{person.name}</h2><strong>{duration(sum(person.rows))}<small>{billed(person.rows)}</small></strong></header>
+              <Entries rows={person.rows} />
+            </div>
+          ))}
+        </>
+      )}
+      {asking && <RequestDialog date={date} today={today} close={() => setAsking(false)}
+        done={(text) => { setAsking(false); setNotice(text); load().catch((e) => setError(message(e))); }} />}
     </section>
   );
 }
@@ -916,7 +265,7 @@ function TimesheetWorkspace() {
 export default function TimesheetPage() {
   return (
     <ProtectedRoute roles={['Employee', 'HR', 'Manager', 'Admin']} modules={['Timesheets']}>
-      <TimesheetWorkspace />
+      <Workspace />
     </ProtectedRoute>
   );
 }

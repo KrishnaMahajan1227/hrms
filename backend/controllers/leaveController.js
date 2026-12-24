@@ -3,6 +3,7 @@ const Attendance = require('../models/Attendance');
 const { lockSchedule, requireOpenPeriod } = require('../utils/attendancePolicy');
 const mongoose = require('mongoose');
 const { managerScope, fail } = require('../utils/workforce');
+const { approvalScope, approverUsers } = require('../utils/approvers');
 const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const Leave = require('../models/Leave');
 const Employee = require('../models/Employee');
@@ -23,7 +24,7 @@ const validateLeave = [
 
 const validateLeaveStatus = [
   body('status')
-    .isIn(['Pending', 'HR_Approved', 'Manager_Approved', 'Rejected'])
+    .isIn(['Manager_Approved', 'Rejected'])
     .withMessage('Invalid status'),
 ];
 
@@ -105,7 +106,7 @@ const createLeave = async (req, res) => {
     if (!['wfh','on-duty'].includes(leaveType) && (employee.leaveBalance?.[leaveType] ?? 0) < days) fail(400, 'Insufficient leave balance');
     const [row] = await Leave.create([{ tenantId, employeeId, startDate, endDate, reason, leaveType, status: 'Pending',
       balanceVersion: 2, chargedDays: days, isHalfDay: half, halfDaySession: half ? halfDaySession : undefined }], { session });
-    const reviewers = await User.distinct('_id', { tenantId, role: { $in: ['Admin','HR'] }, disabled: { $ne: true } }).session(session);
+    const reviewers = (await approverUsers(tenantId, employee, session)).map(r => r._id);
     if (reviewers.length) await Notification.insertMany(reviewers.map(id => ({ tenantId, userId: id, type: 'LeaveRequest',
       message: employee.name + ' requested ' + days + ' day(s) of ' + leaveType, relatedId: row._id })), { session, ordered: true });
     await AuditLog.create([{ tenantId, userId, action: 'created leave request', details: { leaveId: row._id, employeeId } }], { session });
@@ -132,23 +133,18 @@ const updateLeave = async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-  const { tenantId, _id: actorId, role } = req.user;
+  const { tenantId, _id: actorId } = req.user;
   const { id } = req.params;
   const { status } = req.body;
 
-  const scope = await managerScope(req.user);
+  const scope = await approvalScope(req.user);
   const result = await mongoose.connection.transaction(async session => {
-    const leave = await Leave.findOne({ _id: id, tenantId, ...scope }).session(session);
+    const leave = await Leave.findOne({ _id: id, tenantId, $and: scope }).session(session);
     if (!leave) fail(404, 'Leave not found');
-    if (String(leave.employeeId) === String(req.user.employeeId)) fail(403, 'Another reviewer must decide your leave');
     if (['Rejected', 'Withdrawn', 'Manager_Approved'].includes(leave.status)) fail(409, 'This leave already has a final decision');
-    if (status === 'HR_Approved' && (!['HR','Admin'].includes(role) || leave.status !== 'Pending')) fail(409, 'HR approval requires a pending request');
-    if (status === 'Manager_Approved' && (!['Manager','Admin'].includes(role) || leave.status !== 'HR_Approved')) fail(409, 'Final approval follows HR approval');
-    if (!['Rejected','Manager_Approved','HR_Approved'].includes(status)) fail(400, 'Invalid decision');
     const employee = await lockSchedule(tenantId, leave.employeeId, session);
     if (status !== 'Rejected') await requireOpenPeriod(tenantId, leave.startDate, leave.endDate, session);
     if (status === 'Rejected') {
-      if (role === 'Manager' && leave.status !== 'HR_Approved') fail(409, 'Manager review follows HR review');
       leave.decisionNote = String(req.body.decisionNote || '').trim();
       if (!leave.decisionNote || leave.decisionNote.length > 1000) fail(400, 'Enter a rejection reason of up to 1000 characters');
     }
@@ -167,7 +163,6 @@ const updateLeave = async (req, res) => {
       await Attendance.updateMany({ tenantId, employeeId: employee._id, status: 'Absent', clockIn: null,
         date: { $gte: leave.startDate, $lte: leave.endDate } }, { $set: { status: attendanceStatus, notes: 'Auto-marked from approved leave' } }, { session });
     }
-    if (status === 'HR_Approved') leave.hrApprover = actorId;
     if (status === 'Manager_Approved') leave.managerApprover = actorId;
     leave.status = status;
     leave.balanceVersion = 2;
@@ -238,7 +233,7 @@ function formatBalances(employees) {
 // Personal screens never need the company leave history or directory.
 // A manager's team view keeps the established direct-report rule and own balance.
 async function leaveWorkspace(req, res) {
-  const {tenantId, employeeId, role, location} = req.user;
+  const {tenantId, _id:userId, employeeId, role, location} = req.user;
   const mine = role === 'Employee' || req.query.view === 'mine';
   const personalBalance = mine || role === 'Manager';
   const scope = mine ? {employeeId} : await managerScope(req.user, true);
@@ -251,7 +246,13 @@ async function leaveWorkspace(req, res) {
   ]);
   const balances = formatBalances(people);
   const employees = personalBalance ? [] : people.map(({_id,name,email})=>({_id,name,email}));
-  res.json({ leaves:rows, balances, employees, location:personalBalance ? location : '' });
+  const decidable = new Set((await Leave.find({tenantId, status:{$in:['Pending','HR_Approved']}, $and:await approvalScope(req.user)}).distinct('_id')).map(String));
+  // Show who each request is waiting for, or who decided it.
+  const staff = await Employee.find({tenantId, _id:{$in:rows.map(r=>r.employeeId?._id).filter(Boolean)}}).select('managerUserId userId').lean();
+  const approvers = new Map(await Promise.all(staff.map(async e => [String(e._id), (await approverUsers(tenantId, e)).map(a=>a.name).join(', ')])));
+  const deciders = new Map((await User.find({tenantId, _id:{$in:rows.map(r=>r.managerApprover).filter(Boolean)}}).select('name').lean()).map(x=>[String(x._id),x.name]));
+  const leaves = rows.map(r => ({...r, canDecide:decidable.has(String(r._id)), approver:deciders.get(String(r.managerApprover)) || approvers.get(String(r.employeeId?._id)) || ''}));
+  res.json({ leaves, balances, employees, location:personalBalance ? location : '' });
 }
 
 

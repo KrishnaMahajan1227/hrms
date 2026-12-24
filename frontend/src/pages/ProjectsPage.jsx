@@ -994,63 +994,10 @@ function Workspace() {
               )}
               {id(selected.assigneeId) === user.employeeId &&
                 !project.archived && (
-                  <form
-                    className="pm-log"
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      const f = e.currentTarget;
-                      const values = Object.fromEntries(new FormData(f));
-                      const r = await act(
-                        () =>
-                          axios.put(
-                            api + "/tasks/" + selected._id + "/worklog",
-                            values,
-                          ),
-                        "Hours saved to your timesheet",
-                      );
-                      if (r) f.reset();
-                    }}
-                  >
-                    <h3>Log work</h3>
-                    <p>
-                      Hours replace the entry for this task and date in your
-                      draft timesheet.
-                    </p>
-                    <div className="pm-form-grid">
-                      {field(
-                        "Date",
-                        <input
-                          name="date"
-                          type="date"
-                          key={selected._id}
-                          defaultValue={selected.historyOnly || selected.plannedDates?.length
-                            ? (today() > date(selected.dueDate) ? date(selected.dueDate) : today() < date(selected.startDate) ? "" : today())
-                            : today()}
-                          min={selected.historyOnly || selected.plannedDates?.length ? date(selected.startDate) : undefined}
-                          max={(selected.historyOnly || selected.plannedDates?.length) && today()>date(selected.dueDate) ? date(selected.dueDate) : today()}
-                          required
-                        />,
-                      )}
-                      {field(
-                        "Actual hours",
-                        <input
-                          name="hours"
-                          type="number"
-                          min="0"
-                          max="24"
-                          step=".25"
-                          required
-                        />,
-                      )}
-                    </div>
-                    {field("Work notes", <textarea name="notes" rows={2} />)}
-                    <div className="pm-actions">
-                      <button className="pm-primary" disabled={busy}>
-                        Save hours
-                      </button>
-                      <Link to="/timesheets?view=mine">Open timesheet</Link>
-                    </div>
-                  </form>
+                  <div className="pm-actions">
+                    <button className="pm-primary" onClick={() => { setDetail(""); setLog({ taskId: selected._id }); }}>Log hours</button>
+                    <Link to="/timesheets?view=mine">Open timesheet</Link>
+                  </div>
                 )}
               <h3>Comments</h3>
               {selected.comments?.map((c) => (

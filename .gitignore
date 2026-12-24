@@ -10,6 +10,3 @@ private/
 backend/uploads/*
 !backend/uploads/.gitkeep
 *.log
-Worklane_CRM_Intern_Handbook_V7.pdf
-Worklane-Interns.html
-START-HERE.html
