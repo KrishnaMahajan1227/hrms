@@ -138,12 +138,12 @@ export default function AttendancePage() {
     );
   });
 
-  const punch = async (type) => {
+  const punch = async (type, kind) => {
     setBusy(true); setErr(''); setMsg('');
     try {
       const loc = type.startsWith('punch') ? await getLocation() : '';
       inFlight.current?.abort();
-      const {data:record} = await axios.post(api(`/api/attendance/${type}`), { method: 'web', location: loc }, authHeaders());
+      const {data:record} = await axios.post(api(`/api/attendance/${type}`), { method: 'web', location: loc, kind }, authHeaders());
       setMsg({'punch-in':'Checked in','punch-out':'Checked out','break-start':'Break started','break-end':'Break ended'}[type]);
       setToday(record);
       await load();
@@ -378,7 +378,9 @@ export default function AttendancePage() {
                       {today?.breakMinutes>0&&<small>Breaks: {Math.round(today.breakMinutes)} min</small>}
                       <div className="mt-2">
                         {!today?.clockIn && <Button className="attn-btn-primary" onClick={() => punch('punch-in')} disabled={busy || !punchReady}>Punch In</Button>}
-                        {today?.clockIn && !today?.clockOut && <Button size='sm' variant='outline-secondary' className='me-2' disabled={busy} onClick={()=>punch(today.breaks?.some(b=>!b.end)?'break-end':'break-start')}>{today.breaks?.some(b=>!b.end)?'End break':'Start break'}</Button>}
+                        {today?.clockIn && !today?.clockOut && (today.breaks?.some(b=>!b.end)
+                          ? <Button size='sm' variant='outline-secondary' className='me-2' disabled={busy} onClick={()=>punch('break-end')}>End break</Button>
+                          : [['lunch','Lunch break'],['short','Short break']].map(([kind,label])=><Button key={kind} size='sm' variant='outline-secondary' className='me-2' disabled={busy} onClick={()=>punch('break-start',kind)}>{label}</Button>))}
                         {today?.clockIn && !today?.clockOut && <Button variant="danger" className="attn-btn-danger" onClick={() => punch('punch-out')} disabled={busy}>Punch Out</Button>}
                         {today?.clockIn && today?.clockOut && <Button variant="outline-secondary" disabled>Completed</Button>}
                       </div>

@@ -8,6 +8,8 @@ const TimesheetEntrySchema = new mongoose.Schema({
   task: { type: String, default: '' },
   start: String, end: String,                             // 24h HH:MM
   hours: { type: Number, min: 0, max: 24, default: 0 },
+  isBreak: Boolean,                                       // listed, never counted
+  auto: Boolean,                                          // copied from the punch breaks
   billedHours: { type: Number, min: 0, max: 24 },
   notes: { type: String, default: '' },
 }, { _id: false });

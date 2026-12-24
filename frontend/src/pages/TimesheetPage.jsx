@@ -19,13 +19,24 @@ const move = (date, n) => { const d = new Date(date + 'T12:00:00'); d.setDate(d.
 const dayIndex = (date) => (new Date(date + 'T12:00:00').getDay() + 6) % 7;
 const nice = (date) => new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
 const message = (e) => e.response?.data?.message || e.message || 'Something went wrong.';
-const sum = (rows) => rows.reduce((t, r) => t + Number(r.hours || 0), 0);
+// Same rule as the server: breaks are listed but not counted.
+const isBreak = (r) => Boolean(r.isBreak) || (!r.taskId && /^\s*(lunch|short|tea)[\s-]*break\s*$/i.test(r.task || ''));
+const total = (rows) => rows.reduce((t, r) => t + Number(r.hours || 0), 0);
+const sum = (rows) => total(rows.filter((r) => !isBreak(r)));
+const rest = (rows) => total(rows.filter(isBreak));
+const cut = (r) => (!isBreak(r) && r.start ? Math.max(0, hoursBetween(r.start, r.end) - r.hours) : 0);
+// The next entry starts where the last typed one ended, or else at the punch-in.
+const nextStart = (rows, punch) => {
+  const end = rows.filter((r) => !r.auto).at(-1)?.end;
+  return end ? (end === '00:00' ? '' : end) : punch?.clockIn || '';
+};
+const BREAK = '__break';
 const dayRows = (sheet, date) => (sheet?.entries || [])
   .filter((e) => e.day === dayIndex(date) && (e.hours > 0 || e.task || e.notes))
   .sort((a, b) => (a.start || '').localeCompare(b.start || ''));
 const billed = (rows) => rows.some((r) => r.billedHours != null) ? 'Billable ' + duration(rows.reduce((t, r) => t + (r.billedHours || 0), 0)) : '';
 // project: null means "not chosen yet", so it is filled in for the person.
-const blank = (start = '') => ({ start, end: '', taskId: '', task: '', project: null, notes: '', other: false });
+const blank = (start = '') => ({ start, end: '', taskId: '', task: '', project: null, notes: '', other: false, isBreak: false });
 const OTHER = '__other';
 const short = (date) => new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const same = (a, b) => a && b && a.start === b.start && a.taskId === b.taskId && a.task === b.task && a.hours === b.hours;
@@ -40,19 +51,33 @@ function EntryRow({ form, set, tasks, fallback, busy, editing, cancel, submit })
   const hours = hoursBetween(form.start, form.end);
   const send = (e) => {
     e.preventDefault();
+    if (form.isBreak) {
+      submit({ start: form.start, end: form.end, notes: form.notes, hours, isBreak: true, project: 'Break', taskId: '', task: form.task });
+      return;
+    }
     submit({ start: form.start, end: form.end, notes: form.notes, hours, project,
       taskId: other ? '' : taskId, task: other ? form.task : chosen?.title || form.task });
   };
   return (
     <form className="td-row td-input" onSubmit={send}>
       <label className="td-cell"><span>Project</span>
-        <select value={project || OTHER} onChange={(e) => set({ project: e.target.value === OTHER ? '' : e.target.value, taskId: '', task: '', other: e.target.value === OTHER })}>
+        <select value={form.isBreak ? BREAK : project || OTHER} onChange={(e) => {
+          const v = e.target.value;
+          set(v === BREAK ? { isBreak: true, project: null, taskId: '', task: 'Lunch break', other: false }
+            : { isBreak: false, project: v === OTHER ? '' : v, taskId: '', task: '', other: v === OTHER });
+        }}>
           {projects.map((p) => <option key={p}>{p}</option>)}
           <option value={OTHER}>Other work</option>
+          <option value={BREAK}>Break (not counted)</option>
         </select>
       </label>
       <div className="td-cell"><span>Task</span>
-        {project !== '' && (
+        {form.isBreak && (
+          <select aria-label="Break type" value={form.task} onChange={(e) => set({ task: e.target.value })}>
+            {[...new Set(['Lunch break', 'Short break', form.task])].map((t) => <option key={t}>{t}</option>)}
+          </select>
+        )}
+        {!form.isBreak && project !== '' && (
           <select aria-label="Task" required value={other ? OTHER : taskId}
             onChange={(e) => set(e.target.value === OTHER ? { project, other: true, taskId: '', task: '' } : { project, other: false, taskId: e.target.value, task: tasks.find((t) => t._id === e.target.value)?.title || '' })}>
             <option value="">Choose a task</option>
@@ -61,11 +86,11 @@ function EntryRow({ form, set, tasks, fallback, busy, editing, cancel, submit })
             <option value={OTHER}>Not in the list (type it)</option>
           </select>
         )}
-        {other && <input aria-label="Work name" required maxLength={160} placeholder="What did you work on?" value={form.task} onChange={(e) => set({ project, task: e.target.value })} />}
+        {!form.isBreak && other && <input aria-label="Work name" required maxLength={160} placeholder="What did you work on?" value={form.task} onChange={(e) => set({ project, task: e.target.value })} />}
       </div>
       <TimeBox label="Start" placeholder="10:00 AM" required value={form.start} onChange={(start) => set({ start })} />
       <TimeBox label="End" placeholder="7:00 PM" required value={form.end} after={form.start} onChange={(end) => set({ end })} />
-      <div className="td-cell"><span>Hours</span><output>{form.start && form.end && !hours ? 'Check end' : duration(hours)}</output></div>
+      <div className="td-cell"><span>Hours</span><output>{form.start && form.end && !hours ? 'Check end' : duration(hours)}</output>{form.isBreak && <small>Not counted</small>}</div>
       <div className="td-acts">
         <button className="td-primary" disabled={busy}>{editing ? 'Save' : 'Add'}</button>
         {editing && <button type="button" onClick={cancel}>Cancel</button>}
@@ -82,7 +107,7 @@ function Entries({ rows }) {
         <li key={i}>
           <div className="td-when"><b>{r.start ? timeLabel(r.start) : 'No time'}</b>{r.start && <small>to {timeLabel(r.end)}</small>}</div>
           <div className="td-what"><b>{r.task || 'Work'}</b><small>{[r.project, r.notes].filter(Boolean).join(' · ')}</small></div>
-          <strong>{duration(r.hours)}</strong>
+          <strong>{duration(r.hours)}{isBreak(r) && <small> not counted</small>}</strong>
         </li>
       ))}
     </ul>
@@ -92,12 +117,15 @@ function Entries({ rows }) {
 function SavedRow({ r, edit, remove, busy }) {
   return (
     <div className="td-row">
-      <div className="td-cell"><span>Project</span>{r.project || 'Other work'}</div>
+      <div className="td-cell"><span>Project</span>{isBreak(r) ? 'Break' : r.project || 'Other work'}</div>
       <div className="td-cell"><span>Task</span><b>{r.task || 'Work'}</b>{r.notes && <small>{r.notes}</small>}</div>
       <div className="td-cell"><span>Start</span>{r.start ? timeLabel(r.start) : 'Not given'}</div>
       <div className="td-cell"><span>End</span>{r.end ? timeLabel(r.end) : 'Not given'}</div>
-      <div className="td-cell"><span>Hours</span><b>{duration(r.hours)}</b></div>
-      {edit && (
+      <div className="td-cell"><span>Hours</span><b>{duration(r.hours)}</b>
+        {isBreak(r) && <small>Not counted</small>}{cut(r) > 0.005 && <small>{duration(cut(r))} break removed</small>}
+      </div>
+      {r.auto && <div className="td-acts"><small>From punch</small></div>}
+      {edit && !r.auto && (
         <div className="td-acts">
           <button type="button" disabled={busy} aria-label={'Edit ' + r.task} title="Edit" onClick={() => edit(r)}><Pencil size={16} /></button>
           <button type="button" disabled={busy} aria-label={'Delete ' + r.task} title="Delete" onClick={() => remove(r)}><Trash2 size={16} /></button>
@@ -173,15 +201,15 @@ function Workspace() {
     const weekStart = move(date, -dayIndex(date));
     const [sheets, access, tasks, requests] = await Promise.all([
       get(url, { weekStart, employeeId: mine ? user.employeeId : undefined }),
-      get(url + '/open'),
+      get(url + '/open', mine ? { date } : undefined),
       mine ? get(apiBase + '/api/projects/my-tasks') : [],
       canReview ? get(url + '/requests') : [],
     ]);
     if (signal?.aborted) return;
     setData({ date, mine, sheets, access, tasks, requests });
     // Start the next entry where the last one ended, unless something is already typed.
-    const last = mine ? dayRows(sheets[0], date).at(-1)?.end : '';
-    setForm((f) => (f.start || f.task ? f : blank(last === '00:00' ? '' : last || '')));
+    const start = mine ? nextStart(dayRows(sheets[0], date), access.punch) : '';
+    setForm((f) => (f.start || f.task ? f : blank(start)));
   }, [date, mine, canReview, user.employeeId]);
   useEffect(() => {
     const c = new AbortController();
@@ -208,7 +236,7 @@ function Workspace() {
   const pending = data?.requests || [];
   const waiting = (data?.access.requests || []).filter((r) => r.status === 'Pending').flatMap((r) => r.dates);
   const opened = data?.access.unlocked || [];
-  const missed = (data?.access.missed || []).filter((d) => !waiting.includes(d) && !opened.includes(d));
+  const punch = ready ? data.access.punch : null;
   const inputRow = <EntryRow key={round} form={form} set={set} tasks={tasks} fallback={fallback} busy={busy} editing={editing} cancel={() => reset(rows)} submit={submit} />;
 
   async function run(fn, done) {
@@ -229,18 +257,20 @@ function Workspace() {
   }
   // Every add, edit and delete is saved straight away.
   const store = (entries, done) => run(() => axios.put(url + '/day', { date, revision: data.sheets[0]?.updatedAt || '', entries }), done);
-  const reset = (list) => { const last = list.at(-1)?.end; setEditing(null); setForm(blank(last && last !== '00:00' ? last : '')); setRound((n) => n + 1); };
+  const reset = (list) => { setEditing(null); setForm(blank(nextStart(list, punch))); setRound((n) => n + 1); };
   async function submit(entry) {
     if (!entry.hours) { setError('Enter a start time and a later end time.'); return; }
     const next = [...rows.filter((r) => !same(r, editing)), entry].sort((a, b) => (a.start || '').localeCompare(b.start || ''));
     if (!await store(next, editing ? 'Entry updated.' : 'Entry added.')) return;
-    remember(entry.project);
-    try { localStorage.setItem('ts-project', entry.project); } catch { /* the default simply is not remembered */ }
+    if (!entry.isBreak) {
+      remember(entry.project);
+      try { localStorage.setItem('ts-project', entry.project); } catch { /* the default simply is not remembered */ }
+    }
     reset(next);
   }
   const edit = (r) => {
     setEditing(r);
-    setForm({ ...blank(), ...r, start: r.start || '', end: r.end || '', taskId: r.taskId || '', project: r.project || '', notes: r.notes || '', other: !r.taskId });
+    setForm({ ...blank(), ...r, start: r.start || '', end: r.end || '', taskId: r.taskId || '', project: isBreak(r) ? null : r.project || '', notes: r.notes || '', isBreak: isBreak(r), other: !r.taskId && !isBreak(r) });
     setRound((n) => n + 1);
   };
   async function remove(r) {
@@ -298,15 +328,13 @@ function Workspace() {
               {opened.map((d) => <button key={d} onClick={() => go(d)}>{short(d)}</button>)}
             </div>
           )}
-          {missed.length > 0 && (
-            <div className="td-alert"><b>Not filled:</b>
-              {missed.map((d) => <button key={d} title="Regularise this day" onClick={() => setAsking([d])}>{short(d)}</button>)}
-              {missed.length > 1 && <button className="all" onClick={() => setAsking(missed)}>Regularise all</button>}
-            </div>
-          )}
           {waiting.length > 0 && <p className="td-waiting">Waiting for manager: {waiting.map(short).join(', ')}</p>}
           <div className="td-card td-sheet">
-            <header><h2>{date === today ? 'Today' : nice(date)}</h2><span>Total <strong>{duration(sum(rows))}</strong></span></header>
+            <header><h2>{date === today ? 'Today' : nice(date)}</h2><span>{rest(rows) > 0 && <small>Break {duration(rest(rows))} · </small>}Work total <strong>{duration(sum(rows))}</strong></span></header>
+            {punch && (
+              <p className="td-waiting">Punch in {timeLabel(punch.clockIn)}{punch.clockOut && ' · Punch out ' + timeLabel(punch.clockOut)}
+                {punch.onBreak && ' · ' + punch.onBreak.name + ' running since ' + timeLabel(punch.onBreak.start)}</p>
+            )}
             {billed(rows) && <small>{billed(rows)}</small>}
             {(rows.length > 0 || open) && (
               <div className="td-row td-titles" aria-hidden="true"><span>Project</span><span>Task</span><span>Start</span><span>End</span><span>Hours</span><span /></div>

@@ -1,6 +1,7 @@
 const Sheet = require('../models/Timesheet');
 const Unlock = require('../models/TimesheetUnlock');
-const { weekOf, validateEntries } = require('./projectRules');
+const { weekOf, validateEntries, isBreakRow } = require('./projectRules');
+const { netDay, overlaps, dropStaleBilling } = require('./breaks');
 const { fail } = require('./workforce');
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata' });
@@ -19,9 +20,14 @@ function span(start, end) {
   if (to <= from) fail(400, 'End time must be after start time');
   return { from, to, hours: Math.round((to - from) / 60 * 100) / 100 };
 }
+// Work may run across a break (the break is taken off its hours), but two work
+// rows or two breaks cannot share the same time.
 function checkOverlap(entries, day) {
-  const spans = entries.filter(e => e.day === day && e.start).map(e => span(e.start, e.end)).sort((a, b) => a.from - b.from);
-  if (spans.some((s, i) => i && s.from < spans[i - 1].to)) fail(400, 'Two entries have overlapping times');
+  const rows = entries.filter(e => e.day === day && e.start);
+  rows.forEach(e => span(e.start, e.end));
+  for (const [i, a] of rows.entries()) for (const b of rows.slice(i + 1)) {
+    if (isBreakRow(a) === isBreakRow(b) && overlaps(a, b)) fail(400, 'Two entries have overlapping times');
+  }
 }
 
 // Reads, checks and writes one week document for a single open day.
@@ -29,8 +35,11 @@ async function changeDay(u, date, session, change) {
   const { weekStart, day } = weekOf(date);
   await requireOpenDay(u.tenantId, u.employeeId, date, session);
   let sheet = await Sheet.findOne({ tenantId: u.tenantId, employeeId: u.employeeId, weekStart }).session(session);
-  const entries = change(sheet?.entries.map(e => e.toObject()) || [], day, sheet);
-  checkOverlap(entries, day);
+  const before = sheet?.entries.map(e => e.toObject()) || [];
+  const changed = change(before, day, sheet);
+  checkOverlap(changed, day);
+  const entries = netDay(changed, day);
+  dropStaleBilling(before, entries);
   if (entries.length > 100) fail(400, 'Maximum 100 entries per week');
   if (!sheet) sheet = new Sheet({ tenantId: u.tenantId, employeeId: u.employeeId, weekStart });
   Object.assign(sheet, { entries, totalHours: validateEntries(entries), status: 'Draft', approverId: null, rejectReason: '' });

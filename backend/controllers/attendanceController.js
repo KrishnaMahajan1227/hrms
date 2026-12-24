@@ -10,6 +10,7 @@ const Leave = require('../models/Leave'); // for On-Leave integration
 const User = require('../models/User');
 const mongoose = require('mongoose');
 const {breakDuration,netHours}=require('../utils/workTime');
+const { syncPunchBreaks } = require('../utils/breaks');
 const { requireOpenPeriod, lockSchedule } = require('../utils/attendancePolicy');
 
 // ---------- utilities ----------
@@ -109,7 +110,9 @@ const punchOut = async (req, res) => {
     const minutes=breakDuration(att.breaks,att.clockIn,now);
     Object.assign(att, computeStatusFromShift(shift, att.clockIn, now,minutes), { clockOut: now,breakMinutes:minutes,
       location: att.location || req.body?.location || '', hoursWorked: netHours(att.clockIn,now,att.breaks) });
-    return att.save({ session });
+    await att.save({ session });
+    await syncPunchBreaks(att, session);
+    return att;
   });
   res.json(record);
 };
@@ -122,10 +125,12 @@ const breakAction = async(req,res)=>{
   const att=await openPunch(tenantId,employeeId,now,session);if(!att)fail(409,'Check in before recording breaks');
   await requireOpenPeriod(tenantId,att.date,att.date,session);
   const opened=att.breaks.find(b=>!b.end);
-  if(start){if(opened)fail(409,'A break is already active');att.breaks.push({start:now});}
+  if(start){if(opened)fail(409,'A break is already active');att.breaks.push({start:now,kind:['lunch','short'].includes(req.body?.kind)?req.body.kind:undefined});}
   else {if(!opened)fail(409,'No active break');opened.end=now;}
   att.breakMinutes=breakDuration(att.breaks.filter(b=>b.end),att.clockIn,now);
-  return att.save({session});
+  await att.save({session});
+  if(!start)await syncPunchBreaks(att,session);
+  return att;
  });res.json(row);
 };
 const adminUpsert = async (req, res) => {
@@ -144,13 +149,15 @@ const adminUpsert = async (req, res) => {
     await requireOpenPeriod(tenantId, day, day, session);
     const shift = await getEmployeeShift(tenantId, employeeId, day);
     const existing=await Attendance.findOne({tenantId,employeeId,date:day}).session(session);
-    const breaks=clockIn?(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||clockOut||null})):[];
+    const breaks=clockIn?(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||clockOut||null,kind:b.kind})):[];
     const minutes=breakDuration(breaks,clockIn,clockOut);
     const computed = computeStatusFromShift(shift, clockIn, clockOut,minutes);
-    return Attendance.findOneAndUpdate({ tenantId, employeeId, date: day }, { $set: {
+    const saved = await Attendance.findOneAndUpdate({ tenantId, employeeId, date: day }, { $set: {
       ...computed, status: status || (clockIn ? computed.status : 'Absent'), clockIn, clockOut,
       hoursWorked: netHours(clockIn,clockOut,breaks),breaks,breakMinutes:minutes,location:location ?? existing?.location ?? '', notes, method,
     } }, { session, runValidators: true, upsert: true, new: true });
+    await syncPunchBreaks(saved, session);
+    return saved;
   });
   res.json(record);
 };

@@ -10,7 +10,10 @@ const Holiday = require('../models/Holiday');
 const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const Unlock = require('../models/TimesheetUnlock');
 const Notification = require('../models/Notification');
-const { same, weekOf } = require('../utils/projectRules');
+const { same, weekOf, isBreakRow } = require('../utils/projectRules');
+const { breakName, clock } = require('../utils/breaks');
+const Attendance = require('../models/Attendance');
+const { dayStart } = require('../utils/workforce');
 const { today, span, changeDay } = require('../utils/timesheetDay');
 const { approvalScope, approverUsers } = require('../utils/approvers');
 
@@ -32,7 +35,7 @@ const linked = u => { if (!u.employeeId) fail(400, 'Employee not linked'); };
 const saveDay = async (req, res) => {
   const u = req.user, { date, entries, revision } = req.body;
   linked(u);
-  if (!Array.isArray(entries) || entries.length > 30) fail(400, 'Enter up to 30 entries for a day');
+  if (!Array.isArray(entries) || entries.filter(e => !e.auto).length > 30) fail(400, 'Enter up to 30 entries for a day');
   weekOf(date);
   const ids = [...new Set(entries.map(e => e.taskId).filter(Boolean))];
   if (ids.some(id => !mongoose.isValidObjectId(id))) fail(400, 'Invalid task');
@@ -44,12 +47,16 @@ const saveDay = async (req, res) => {
       const saved = await changeDay(u, date, session, (all, day, current) => {
         if (revision !== undefined && revision !== (current?.updatedAt?.toISOString() || '')) fail(409, 'This timesheet changed elsewhere. Reload and try again.');
         const before = all.filter(e => e.day === day);
-        const rows = entries.map(row => {
-          const old = before.find(o => same(o.taskId, row.taskId) && (o.start || '') === (row.start || '') && (row.taskId || o.task === clean(row.task)));
+        // Punch breaks are kept as stored; what the browser sends back for them is ignored.
+        const rows = entries.filter(row => !row.auto).map(row => {
+          const old = before.find(o => !o.auto && (row.taskId ? same(o.taskId, row.taskId) : !o.taskId && o.task === clean(row.task)) && (o.start || '') === (row.start || ''));
           // Rows saved before start and end times existed may stay as they are.
           const untimed = !row.start && !row.end && old && !old.start && +old.hours === +row.hours;
           const time = untimed ? { hours: old.hours } : { start: row.start, end: row.end, hours: span(row.start, row.end).hours };
           let work = { project: clean(row.project, 140), task: clean(row.task, 160) };
+          if (isBreakRow(row)) {
+            return { day, isBreak: true, project: 'Break', task: clean(row.task, 160) || 'Short break', ...time, notes: clean(row.notes) };
+          }
           if (row.taskId) {
             const task = tasks.find(t => same(t._id, row.taskId));
             const dated = task && (task.historyOnly || task.plannedDates?.length);
@@ -58,10 +65,10 @@ const saveDay = async (req, res) => {
             else if (old) work = { taskId: old.taskId, projectId: old.projectId, project: old.project, task: old.task };
             else fail(403, 'Choose a task assigned to you');
           } else if (!work.task) fail(400, 'Write what you worked on');
-          // The manager's billing mark stays only while the hours are unchanged.
-          return { day, ...work, ...time, notes: clean(row.notes), billedHours: old && +old.hours === +time.hours ? old.billedHours : undefined };
+          // changeDay removes the billing mark if the counted hours end up different.
+          return { day, ...work, ...time, notes: clean(row.notes), billedHours: old?.billedHours };
         });
-        return [...all.filter(e => e.day !== day), ...rows];
+        return [...all.filter(e => e.day !== day || e.auto), ...rows];
       });
       await AuditLog.create([{ tenantId: u.tenantId, userId: u._id, action: 'saved timesheet day', details: { timesheetId: saved._id, date } }], { session });
       return saved;
@@ -87,14 +94,37 @@ async function missedDays(u) {
     Timesheet.find({ tenantId, employeeId, weekStart: { $in: [...new Set(days.map(d => +weekOf(d).weekStart))].map(t => new Date(t)) } }).lean(),
   ]);
   const joined = employee?._id.getTimestamp(); // no reminders for days before the profile existed
+  // Reminders begin from the day the company started using timesheets.
+  const since = process.env.TIMESHEET_REMINDERS_FROM || '2026-12-24';
   return days.filter(d => {
     const { weekStart, day } = weekOf(d);
+    if (d < since) return false;
     if (joined && d < local(joined)) return false;
     if (offs.includes(new Date(d + 'T12:00:00Z').getUTCDay())) return false;
     if (holidays.some(h => local(h.date) === d && (!h.location || h.location === employee?.location))) return false;
     if (leaves.some(l => d >= local(l.startDate) && d <= local(l.endDate))) return false;
-    return !sheets.some(s => +s.weekStart === +weekStart && s.entries.some(e => e.day === day && e.hours > 0));
+    return !sheets.some(s => +s.weekStart === +weekStart && s.entries.some(e => e.day === day && e.hours > 0 && !isBreakRow(e)));
   }).reverse();
+}
+
+// Missed days that are not already open or waiting for the manager.
+async function pendingDays(u) {
+  const [missed, requests] = await Promise.all([
+    missedDays(u),
+    Unlock.find({ tenantId: u.tenantId, employeeId: u.employeeId, $or: [{ status: 'Pending' }, { status: 'Approved', openUntil: { $gt: new Date() } }] }).select('dates').lean(),
+  ]);
+  const handled = new Set(requests.flatMap(r => r.dates));
+  return missed.filter(d => !handled.has(d));
+}
+
+// Punch times of one day, shown beside the timesheet.
+async function punchOf(u, date) {
+  if (!u.employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !Number.isFinite(+dayStart(date))) return null;
+  const att = await Attendance.findOne({ tenantId: u.tenantId, employeeId: u.employeeId, date: dayStart(date) }).lean();
+  if (!att?.clockIn) return null;
+  const running = !att.clockOut && att.breaks?.find(b => !b.end);
+  return { clockIn: clock(att.clockIn), clockOut: att.clockOut ? clock(att.clockOut) : null,
+    onBreak: running ? { name: breakName(running.kind), start: clock(running.start) } : null };
 }
 
 // ---------- Change requests for locked days ----------
@@ -102,7 +132,7 @@ const openDays = async (req, res) => {
   const u = req.user;
   const requests = u.employeeId ? await Unlock.find({ tenantId: u.tenantId, employeeId: u.employeeId }).sort({ createdAt: -1 }).limit(20).lean() : [];
   const unlocked = requests.filter(r => r.status === 'Approved' && r.openUntil > new Date()).flatMap(r => r.dates);
-  res.json({ today: today(), unlocked, requests, missed: u.employeeId ? await missedDays(u) : [] });
+  res.json({ today: today(), unlocked, requests, missed: u.employeeId ? await missedDays(u) : [], punch: await punchOf(u, req.query.date) });
 };
 
 const requestChange = async (req, res) => {
@@ -213,4 +243,4 @@ const listAnalytics = async (req, res) => {
   }
 };
 
-module.exports = { validateList, listTimesheets, listAnalytics, saveDay, openDays, requestChange, listRequests, decideRequest };
+module.exports = { validateList, listTimesheets, listAnalytics, saveDay, openDays, requestChange, listRequests, decideRequest, pendingDays };

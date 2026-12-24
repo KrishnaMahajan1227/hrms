@@ -46,7 +46,7 @@ router.get('/overview', async (req, res) => {
     reviewer ? Request.countDocuments(pending) : 0,
     reviewer ? Unlock.countDocuments({ tenantId, status:'Pending', $and:approval }) : 0,
     reviewer ? Leave.countDocuments({ tenantId, status:{ $in:['Pending','HR_Approved'] }, $and:approval }) : 0,
-    employeeId ? Sheet.exists({ tenantId, employeeId, weekStart: monday, 'entries.day': todayDay }) : null,
+    employeeId ? Sheet.exists({ tenantId, employeeId, weekStart: monday, entries: { $elemMatch: { day: todayDay, isBreak: { $ne: true } } } }) : null,
     pendingServiceActions(req.user),
     employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status dueDate').sort({dueDate:1}).limit(5).lean():[],
   ]);
@@ -69,7 +69,7 @@ router.get('/notifications',async(req,res)=>{
  const monday=dayStart(now);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
  const [tasks,sheet,punch,leaveNotes,review,unread]=await Promise.all([
   u.employeeId?require('../models/ProjectTask').find(taskFilter).select('title projectId dueDate').populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],
-  u.employeeId?require('../models/Timesheet').exists({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday,'entries.day':(new Date(require('../utils/timesheetDay').today()+'T12:00:00').getDay()+6)%7}):null,
+  u.employeeId?require('../models/Timesheet').exists({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday,entries:{$elemMatch:{day:(new Date(require('../utils/timesheetDay').today()+'T12:00:00').getDay()+6)%7,isBreak:{$ne:true}}}}):null,
   u.employeeId?Attendance.findOne({tenantId:u.tenantId,employeeId:u.employeeId,clockOut:null,clockIn:{$exists:true,$ne:null,$gte:new Date(+now-86400000)}}).select('_id').lean():null,
   require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).select('message type').sort({createdAt:-1}).limit(30).lean(),
   u.role==='Employee'?0:require('../utils/approvers').approvalScope(u).then(scope=>require('../models/TimesheetUnlock').countDocuments({tenantId:u.tenantId,status:'Pending',$and:scope})),
@@ -77,6 +77,12 @@ router.get('/notifications',async(req,res)=>{
  ]);
  const items=tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({id:'task-'+t._id,title:t.title,detail:t.projectId.name+' · '+(t.dueDate<start?'Overdue':t.dueDate<=end?'Due soon':'Assigned work')+' · '+(t.dueDate?.toISOString().slice(0,10)||'No deadline'),to:'/projects?project='+t.projectId._id+'&task='+t._id,urgent:t.dueDate<start}));
  if(u.employeeId&&!sheet)items.push({id:'week',title:'Today’s timesheet',detail:'Not filled yet. It closes at midnight.',to:'/timesheets?view=mine'});
+ // Past days are reminded here, once a day, instead of on the timesheet screen.
+ if(u.employeeId&&u.modules.includes('Timesheets')){
+  const missed=await require('../controllers/timesheetController').pendingDays(u);
+  const label=d=>new Date(d+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+  if(missed.length)items.push({id:'missed-'+require('../utils/timesheetDay').today(),title:'Pending timesheet',detail:'Not filled: '+missed.map(label).join(', ')+'. Use Regularise past days.',to:'/timesheets?view=mine'});
+ }
  if(punch)items.push({id:'punch',title:'Open attendance session',detail:'Check out when your workday ends.',to:'/attendance?view=mine'});
  if(review)items.push({id:'review',title:'Timesheet change requests',detail:review+' pending',to:'/approvals'});
  for(const note of leaveNotes)items.push({id:'leave-'+note._id,title:note.type==='TimesheetRequest'?'Timesheet request':'Leave update',detail:note.message,to:note.type==='TimesheetRequest'?'/timesheets':note.type==='LeaveRequest'?'/leaves':'/leaves?view=mine',notificationId:note._id});
@@ -162,7 +168,7 @@ router.put('/requests/:id', roleMiddleware(['Admin', 'HR', 'Manager']), async (r
       let fields;
       if (row.kind === 'Regularisation') {
         const shift = await getEmployeeShift(tenantId, row.employeeId, date);
-        const breaks=(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||row.clockOut}));
+        const breaks=(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||row.clockOut,kind:b.kind}));
         const minutes=breakDuration(breaks,row.clockIn,row.clockOut);
         fields = { ...computeStatusFromShift(shift, row.clockIn, row.clockOut,minutes), clockIn: row.clockIn,
           clockOut: row.clockOut, breaks,breakMinutes:minutes,hoursWorked:netHours(row.clockIn,row.clockOut,breaks) };
@@ -171,7 +177,8 @@ router.put('/requests/:id', roleMiddleware(['Admin', 'HR', 'Manager']), async (r
         if (!holiday || existing?.clockIn) fail(409, 'The holiday or attendance record has changed');
         fields = { status: 'On-Leave', hoursWorked: 0, overtimeMins: 0, isLate: false };
       }
-      await Attendance.updateOne(filter, { $set: { ...fields, method: 'admin', notes: row.kind } }, { upsert: true, session });
+      const saved = await Attendance.findOneAndUpdate(filter, { $set: { ...fields, method: 'admin', notes: row.kind } }, { upsert: true, new: true, session });
+      await require('../utils/breaks').syncPunchBreaks(saved, session);
     }
     Object.assign(row, { status, active: status === 'Approved', decisionNote: decisionNote.trim(), reviewedBy: _id, reviewedAt: new Date() });
     await Audit.create([{ tenantId, userId:_id, action:status.toLowerCase() + ' ' + row.kind.toLowerCase(),

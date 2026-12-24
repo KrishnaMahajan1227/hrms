@@ -50,7 +50,7 @@ export default function DashboardHome() {
     refresh();
     return () => controller.abort();
   }, [version, user.employeeId, user.modules]);
-  async function punchNow(type) {
+  async function punchNow(type, kind) {
     refreshRequest.current?.abort();
     setPunchBusy(true);
     setError("");
@@ -59,7 +59,7 @@ export default function DashboardHome() {
         apiBase +
           "/api/attendance/" +
           (type || (punch?.clockIn ? "punch-out" : "punch-in")),
-        {},
+        kind ? { kind } : {},
       );
       setPunch(data);
     } catch (e) {
@@ -139,16 +139,16 @@ export default function DashboardHome() {
                     {live ? "Check out" : "Check in"}
                   </button>
                 )}
-                {live && (
-                  <button
-                    disabled={punchBusy}
-                    onClick={() =>
-                      punchNow(onBreak ? "break-end" : "break-start")
-                    }
-                  >
-                    {onBreak ? "End break" : "Start break"}
+                {live && onBreak && (
+                  <button disabled={punchBusy} onClick={() => punchNow("break-end")}>
+                    End break
                   </button>
                 )}
+                {live && !onBreak && [["lunch", "Lunch break"], ["short", "Short break"]].map(([kind, label]) => (
+                  <button key={kind} disabled={punchBusy} onClick={() => punchNow("break-start", kind)}>
+                    {label}
+                  </button>
+                ))}
                 {punch?.clockOut && (
                   <Link to="/attendance?view=mine">
                     View record <ArrowUpRight size={15} />
