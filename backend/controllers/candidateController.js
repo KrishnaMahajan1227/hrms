@@ -2,15 +2,18 @@ const { body, validationResult } = require('express-validator');
 const { Types } = require('mongoose');
 const Candidate = require('../models/Candidate');
 const User = require('../models/User');
+const Resume = require('../models/Resume');
+const { webLink } = require('../utils/resume');
 
 // keep tagsText in sync
 const prepare = (payload = {}) => {
-  const fields = ['name','email','phone','source','jobId','notes','resumeUrl','resumePublicId','tags'];
+  const fields = ['name','email','phone','source','jobId','notes','resumeUrl','resumePublicId','tags','rating'];
   const p = Object.fromEntries(fields.filter(key => key in payload).map(key => [key, payload[key]]));
   if ('tags' in p) {
     if (!Array.isArray(p.tags)) delete p.tags;
     else p.tags = p.tags.map(String);
   }
+  if (p.resumeUrl && !webLink(p.resumeUrl)) delete p.resumeUrl;
   if (Array.isArray(p.tags)) p.tagsText = p.tags.join(' ');
   return p;
 };
@@ -37,6 +40,7 @@ const validateUpdate = [
   body('notes').optional().isString(),
   body('resumeUrl').optional().isString(),
   body('resumePublicId').optional().isString(),
+  body('rating').optional().isInt({ min: 0, max: 5 }),
 ];
 
 const validateMoveStage = [
@@ -82,12 +86,13 @@ const list = async (req, res) => {
     .sort({ updatedAt: -1 });
 
   if (q) {
+    const match = String(q).slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     query = query.find({
       $or: [
-        { name:  { $regex: q, $options: 'i' } },
-        { email: { $regex: q, $options: 'i' } },
-        { phone: { $regex: q, $options: 'i' } },
-        { tags:  { $elemMatch: { $regex: q, $options: 'i' } } },
+        { name: { $regex: match, $options: 'i' } },
+        { email: { $regex: match, $options: 'i' } },
+        { phone: { $regex: match, $options: 'i' } },
+        { tags:  { $elemMatch: { $regex: match, $options: 'i' } } },
       ],
     });
   }
@@ -168,6 +173,14 @@ const updateResume = async (req, res) => {
   );
   if (!doc) return res.status(404).json({ message: 'Candidate not found' });
   res.json(doc);
+};
+
+// ----------------- Uploaded CV -----------------
+const downloadResume = async (req, res) => {
+  const { tenantId } = req.user;
+  const file = await Resume.findOne({ tenantId, candidateId: req.params.id }).sort({ createdAt: -1 });
+  if (!file) return res.status(404).json({ message: 'No resume file for this candidate' });
+  res.attachment(file.filename).type(file.mime).send(file.data);
 };
 
 // ----------------- Assignment -----------------
@@ -282,6 +295,7 @@ module.exports = {
   update,
   moveStage,
   updateResume,
+  downloadResume,
   validateAssign,
   validateInterviewCreate,
   validateInterviewUpdate,

@@ -1,0 +1,18 @@
+.hire-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.hire-head h1{font-size:26px;font-weight:680;letter-spacing:-.04em;margin:0}
+.hire-head p,.hire-muted{color:var(--surface-muted);margin:4px 0 0;font-size:13.5px}
+.hire-card{background:white;border:1px solid var(--stroke);border-radius:14px;padding:16px 18px;margin-bottom:12px}
+.hire-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.hire-actions{display:flex;gap:8px;flex-wrap:wrap}
+.hire-card h2{font-size:16px;font-weight:660;margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hire-code{background:#10302c;color:#e7f4ef;border-radius:10px;padding:12px 14px;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
+.hire-board{display:grid;grid-template-columns:repeat(6,minmax(165px,1fr));gap:12px;overflow-x:auto;padding-bottom:12px}
+.hire-column{background:#eef3f2;border:1px solid var(--stroke);border-radius:12px;padding:10px;min-height:320px}
+.hire-column h2{display:flex;justify-content:space-between;font-size:13px;font-weight:680;margin:2px 4px 10px}
+.hire-person{display:block;width:100%;text-align:left;background:white;border:1px solid var(--stroke);border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px;overflow-wrap:anywhere}
+.hire-person:hover{border-color:var(--action)}
+.hire-person strong{display:block;font-size:14px}
+.hire-stars button{border:0;background:none;padding:0 2px;font-size:22px;color:#b9c9c5;line-height:1}
+.hire-stars button.on{color:#c98a06}
+.hire-section{border-top:1px solid var(--stroke);padding-top:14px;margin-top:16px}
+.hire-section h3{font-size:14px;font-weight:680;margin:0 0 10px}

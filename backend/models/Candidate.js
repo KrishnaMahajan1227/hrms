@@ -22,6 +22,10 @@ const CandidateSchema = new mongoose.Schema({
 
   resumeUrl: { type: String, default: '' },
   resumePublicId: { type: String, default: '' },
+  resumeName: { type: String, default: '' },
+  // What the applicant wrote. `notes` belongs to the hiring team.
+  coverNote: { type: String, default: '' },
+  rating: { type: Number, min: 0, max: 5, default: 0 },
 
   hireCompleted: { type: Boolean, default: false },
   stage: { type: String, enum: ['Applied','Screening','Interview','Offer','Hired','Rejected'], default: 'Applied', index: true },

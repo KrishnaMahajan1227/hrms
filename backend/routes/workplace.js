@@ -71,7 +71,7 @@ router.get('/notifications',async(req,res)=>{
   u.employeeId?require('../models/ProjectTask').find(taskFilter).select('title projectId dueDate').populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],
   u.employeeId?require('../models/Timesheet').exists({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday,entries:{$elemMatch:{day:(new Date(require('../utils/timesheetDay').today()+'T12:00:00').getDay()+6)%7,isBreak:{$ne:true}}}}):null,
   u.employeeId?Attendance.findOne({tenantId:u.tenantId,employeeId:u.employeeId,clockOut:null,clockIn:{$exists:true,$ne:null,$gte:new Date(+now-86400000)}}).select('_id').lean():null,
-  require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).select('message type').sort({createdAt:-1}).limit(30).lean(),
+  require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).select('message type relatedId').sort({createdAt:-1}).limit(30).lean(),
   u.role==='Employee'?0:require('../utils/approvers').approvalScope(u).then(scope=>require('../models/TimesheetUnlock').countDocuments({tenantId:u.tenantId,status:'Pending',$and:scope})),
   Bulletin.find({...notices.activeFor(u,now),readBy:{$ne:u._id}}).select('title body kind').sort({publishAt:-1}).limit(100).lean()
  ]);
@@ -85,7 +85,7 @@ router.get('/notifications',async(req,res)=>{
  }
  if(punch)items.push({id:'punch',title:'Open attendance session',detail:'Check out when your workday ends.',to:'/attendance?view=mine'});
  if(review)items.push({id:'review',title:'Timesheet change requests',detail:review+' pending',to:'/approvals'});
- for(const note of leaveNotes)items.push({id:'leave-'+note._id,title:note.type==='TimesheetRequest'?'Timesheet request':'Leave update',detail:note.message,to:note.type==='TimesheetRequest'?'/timesheets':note.type==='LeaveRequest'?'/leaves':'/leaves?view=mine',notificationId:note._id});
+ for(const note of leaveNotes)items.push({id:'leave-'+note._id,title:note.type==='Application'?'New job application':note.type==='TimesheetRequest'?'Timesheet request':'Leave update',detail:note.message,to:note.type==='Application'?'/recruitment?candidate='+note.relatedId:note.type==='TimesheetRequest'?'/timesheets':note.type==='LeaveRequest'?'/leaves':'/leaves?view=mine',notificationId:note._id});
  const incoming=unread.map(n=>({id:'notice-'+n._id,bulletinId:n._id,title:n.title,detail:n.body,kind:n.kind,to:'/bulletins?notice='+n._id}));
  res.json([...incoming,...items]);
 });

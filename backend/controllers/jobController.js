@@ -1,5 +1,8 @@
 const { body, query, validationResult } = require('express-validator');
 const Job = require('../models/Job');
+const Candidate = require('../models/Candidate');
+
+const editable = ['title','code','departmentId','designationId','locationId','description','requirements','workLocation','experience','employmentType','status'];
 
 const validateUpsert = [
   body('title').isString().notEmpty(),
@@ -15,8 +18,14 @@ const list = async (req, res) => {
   const { status } = req.query;
   const q = { tenantId };
   if (status) q.status = status;
-  const rows = await Job.find(q).sort({ createdAt: -1 });
-  res.json(rows);
+  const [rows, counts] = await Promise.all([
+    Job.find(q).sort({ createdAt: -1 }).lean(),
+    Candidate.aggregate([{ $match: { tenantId, jobId: { $ne: null } } }, { $group: { _id: '$jobId',
+      total: { $sum: 1 }, fresh: { $sum: { $cond: [{ $eq: ['$stage', 'Applied'] }, 1, 0] } } } }]),
+  ]);
+  const byJob = new Map(counts.map(row => [String(row._id), row]));
+  res.json(rows.map(job => ({ ...job, applicants: byJob.get(String(job._id))?.total || 0,
+    newApplicants: byJob.get(String(job._id))?.fresh || 0 })));
 };
 
 const getOne = async (req, res) => {
@@ -32,7 +41,7 @@ const upsert = async (req, res) => {
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
   const { tenantId, _id: userId } = req.user;
-  const payload = { ...req.body, tenantId, createdBy: userId };
+  const payload = Object.fromEntries(editable.filter(key => key in req.body).map(key => [key, req.body[key]]));
 
   ['departmentId','designationId','locationId'].forEach(k => {
   if (payload[k] === '' || payload[k] === null) delete payload[k];
@@ -45,17 +54,28 @@ const upsert = async (req, res) => {
     doc = await Job.findOneAndUpdate({ _id: id, tenantId }, { $set: payload }, { new: true });
     if (!doc) return res.status(404).json({ message: 'Job not found' });
   } else {
-    doc = await Job.create(payload);
+    doc = await Job.create({ ...payload, tenantId, createdBy: userId });
   }
+  res.json(doc);
+};
+
+const setStatus = async (req, res) => {
+  if (!['Draft','Open','Closed'].includes(req.body.status)) return res.status(400).json({ message: 'Invalid status' });
+  const doc = await Job.findOneAndUpdate({ _id: req.params.id, tenantId: req.user.tenantId },
+    { $set: { status: req.body.status } }, { new: true });
+  if (!doc) return res.status(404).json({ message: 'Job not found' });
   res.json(doc);
 };
 
 const remove = async (req, res) => {
   const { tenantId } = req.user;
   const { id } = req.params;
+  if (await Candidate.exists({ tenantId, jobId: id })) {
+    return res.status(409).json({ message: 'This job has applicants. Close it instead of deleting.' });
+  }
   const ok = await Job.findOneAndDelete({ _id: id, tenantId });
   if (!ok) return res.status(404).json({ message: 'Job not found' });
   res.json({ ok: true });
 };
 
-module.exports = { validateUpsert, list, getOne, upsert, remove };
+module.exports = { validateUpsert, list, getOne, upsert, setStatus, remove };

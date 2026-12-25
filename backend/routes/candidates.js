@@ -10,7 +10,7 @@ const {
   list, getOne, create, update, moveStage, updateResume,
   validateAssign, validateInterviewCreate, validateInterviewUpdate,
   assign, addInterview, updateInterview, removeInterview,
-  listInterviewers
+  listInterviewers, downloadResume
 } = require('../controllers/candidateController');
 
 // -------- specific routes FIRST --------
@@ -19,6 +19,13 @@ router.get('/interviewers',
   roleMiddleware(['HR','Manager','Admin'], ['Recruiter']),
   moduleMiddleware(['Recruitment']),
   listInterviewers
+);
+
+router.get('/:id/resume',
+  authMiddleware,
+  roleMiddleware(['HR','Admin','Manager'], ['Recruiter']),
+  moduleMiddleware(['Recruitment']),
+  downloadResume
 );
 
 router.put('/:id/stage',

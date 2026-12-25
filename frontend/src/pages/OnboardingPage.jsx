@@ -1,10 +1,11 @@
 import { apiBase } from '../api';
 // frontend/src/pages/OnboardingPage.jsx
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { Container, Card, Table, Button, Form, Alert, Modal, Badge } from 'react-bootstrap';
+import { Container, Button, Form, Alert, Modal, Badge, ProgressBar } from 'react-bootstrap';
 import axios from 'axios';
 import ProtectedRoute from '../components/ProtectedRoute';
 import { AuthContext } from '../context/authContext';
+import '../styles/hiring.css';
 
 const api = (p) => `${apiBase}${p}`;
 const authHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
@@ -53,13 +54,12 @@ export default function OnboardingPage() {
     try {
       const params = [];
       if (filterEmp) params.push(`employeeId=${encodeURIComponent(filterEmp)}`);
-      if (filterStatus) params.push(`status=${encodeURIComponent(filterStatus)}`);
       const res = await axios.get(api(`/api/onboarding${params.length ? `?${params.join('&')}` : ''}`), authHeaders());
       setRows(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
       setErr(e?.response?.data?.message || 'Failed to load tasks');
     }
-  }, [filterEmp, filterStatus]);
+  }, [filterEmp]);
 
   useEffect(() => { if (isHR) loadEmployees(); }, [isHR]);
   useEffect(() => { load(); }, [load]);
@@ -72,7 +72,7 @@ export default function OnboardingPage() {
     title: t.title || '',
     description: t.description || '',
     category: t.category || '',
-    dueDate: t.dueDate ? t.dueDate.slice(0,10) : '',
+    dueDate: t.dueDate ? new Date(t.dueDate).toLocaleDateString('en-CA') : '',
     status: t.status || 'Pending',
     assigneeUserId: t.assigneeUserId?._id || '',
   }); setShow(true); };
@@ -119,78 +119,72 @@ export default function OnboardingPage() {
     }
   };
 
-  const StatusBadge = ({ s }) => {
-    const map = { Pending: 'warning', Done: 'success' };
-    return <Badge bg={map[s] || 'secondary'}>{s}</Badge>;
-  };
+  const today = new Date().toLocaleDateString('en-CA');
+  const overdue = (t) => t.status !== 'Done' && t.dueDate && new Date(t.dueDate).toLocaleDateString('en-CA') < today;
+  const groups = Object.values(rows.reduce((map, t) => {
+    const key = t.employeeId?._id || 'none';
+    map[key] ||= { key, name: t.employeeId?.name || 'Unknown employee', tasks: [] };
+    map[key].tasks.push(t);
+    return map;
+  }, {}));
+  const visible = groups
+    .map((g) => ({ ...g, done: g.tasks.filter((t) => t.status === 'Done').length,
+      shown: g.tasks.filter((t) => !filterStatus || t.status === filterStatus) }))
+    .filter((g) => g.shown.length);
 
   return (
     <ProtectedRoute roles={['HR','Admin','Manager','Employee']} modules={['Onboarding']}>
       <Container className="mt-4">
-        <h2>Onboarding</h2>
+        <div className="hire-head">
+          <div>
+            <h1>Onboarding</h1>
+            <p>{isEmployee ? 'Tick each task as you finish it.' : 'Progress for every new joiner. Tasks are created automatically when a candidate is hired.'}</p>
+          </div>
+          {isHR && <Button onClick={openNew}>New task</Button>}
+        </div>
         {err && <Alert variant="danger">{err}</Alert>}
         {msg && <Alert variant="success">{msg}</Alert>}
 
-        <Card className="mb-3">
-          <Card.Header className="onboarding-toolbar d-flex justify-content-between align-items-center">
-            <div className="d-flex gap-2">
-              {!isEmployee && (
-                <Form.Select value={filterEmp} onChange={(e)=>setFilterEmp(e.target.value)} style={{ width: 240 }}>
-                  <option value="">All Employees</option>
-                  {employees.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
-                </Form.Select>
-              )}
-              <Form.Select value={filterStatus} onChange={(e)=>setFilterStatus(e.target.value)} style={{ width: 180 }}>
-                <option value="">All Status</option>
-                <option value="Pending">Pending</option>
-                <option value="Done">Done</option>
-              </Form.Select>
+        <div className="hire-actions mb-3">
+          {!isEmployee && (
+            <Form.Select aria-label="Employee" value={filterEmp} onChange={(e)=>setFilterEmp(e.target.value)} style={{ maxWidth: 260 }}>
+              <option value="">All employees</option>
+              {employees.map(e => <option key={e._id} value={e._id}>{e.name}</option>)}
+            </Form.Select>
+          )}
+          <Form.Select aria-label="Status" value={filterStatus} onChange={(e)=>setFilterStatus(e.target.value)} style={{ maxWidth: 180 }}>
+            <option value="">All tasks</option>
+            <option value="Pending">Pending only</option>
+            <option value="Done">Done only</option>
+          </Form.Select>
+        </div>
+
+        {!visible.length && <div className="hire-card">No onboarding tasks to show.</div>}
+        {visible.map((g) => (
+          <section className="hire-card" key={g.key}>
+            <div className="hire-row">
+              <h2>{g.name}{g.done === g.tasks.length && <Badge bg="success">Complete</Badge>}</h2>
+              <span className="hire-muted">{g.done} of {g.tasks.length} done</span>
             </div>
-            {isHR && <Button onClick={openNew}>New Task</Button>}
-          </Card.Header>
-          <Card.Body>
-            <Table bordered responsive>
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Title</th>
-                  <th>Category</th>
-                  <th>Due</th>
-                  <th>Status</th>
-                  <th>Assignee</th>
-                  <th style={{ width: 220 }}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.length ? rows.map(t => (
-                  <tr key={t._id}>
-                    <td>{t.employeeId?.name || '—'}</td>
-                    <td>{t.title}</td>
-                    <td>{t.category || '—'}</td>
-                    <td>{t.dueDate ? new Date(t.dueDate).toLocaleDateString() : '—'}</td>
-                    <td><StatusBadge s={t.status} /></td>
-                    <td>{t.assigneeUserId?.name || '—'}</td>
-                    <td>
-                      <div className="d-flex">
-                        {(isEmployee || role === 'Manager') ? (
-                          <>
-                            <Button size="sm" className="me-2" variant="success" onClick={()=>setStatus(t._id,'Done')} disabled={t.status==='Done'}>Mark Done</Button>
-                            <Button size="sm" variant="secondary" onClick={()=>setStatus(t._id,'Pending')} disabled={t.status==='Pending'}>Mark Pending</Button>
-                          </>
-                        ) : (
-                          <>
-                            {isHR && <Button size="sm" className="me-2" onClick={()=>openEdit(t)}>Edit</Button>}
-                            {isHR && <Button size="sm" variant="danger" onClick={()=>remove(t._id)}>Delete</Button>}
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )) : <tr><td colSpan="7">No tasks</td></tr>}
-              </tbody>
-            </Table>
-          </Card.Body>
-        </Card>
+            <ProgressBar className="my-2" variant="success" now={(g.done / g.tasks.length) * 100} style={{ height: 8 }} aria-label={`${g.name} onboarding progress`} />
+            {g.shown.map((t) => (
+              <div className="hire-row hire-section mt-2 pt-2" key={t._id}>
+                <Form.Check type="checkbox" id={`task-${t._id}`} checked={t.status === 'Done'}
+                  onChange={() => setStatus(t._id, t.status === 'Done' ? 'Pending' : 'Done')}
+                  label={<span>
+                    <strong>{t.title}</strong> {overdue(t) && <Badge bg="danger">Overdue</Badge>}
+                    <span className="d-block hire-muted">
+                      {[t.category, t.dueDate && `Due ${new Date(t.dueDate).toLocaleDateString()}`, t.assigneeUserId?.name, t.description].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>} />
+                {isHR && <div className="hire-actions">
+                  <Button size="sm" variant="outline-secondary" onClick={()=>openEdit(t)}>Edit</Button>
+                  <Button size="sm" variant="outline-danger" onClick={()=>remove(t._id)}>Delete</Button>
+                </div>}
+              </div>
+            ))}
+          </section>
+        ))}
 
         <Modal show={show} onHide={()=>setShow(false)} centered>
           <Modal.Header closeButton><Modal.Title>{form._id ? 'Edit Task' : 'New Task'}</Modal.Title></Modal.Header>

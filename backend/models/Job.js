@@ -12,6 +12,8 @@ const JobSchema = new mongoose.Schema({
 
   description: { type: String, default: '' },
   requirements: { type: String, default: '' },
+  workLocation: { type: String, default: '', maxlength: 120 },
+  experience: { type: String, default: '', maxlength: 60 },
 
   employmentType: {
     type: String,

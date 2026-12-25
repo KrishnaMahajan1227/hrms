@@ -40,10 +40,19 @@ const app = express();
 
 // ---------- Middlewares ----------
 const origins = (process.env.CORS_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
-if (origins.length) app.use(cors({ origin: origins }));
+// The careers API is meant to be called from company websites. It uses no cookies or tokens.
+app.use('/api/public', cors({ maxAge: 86400 }));
+if (origins.length) {
+  const restricted = cors({ origin: origins });
+  app.use((req, res, next) => (req.path.startsWith('/api/public/') ? next() : restricted(req, res, next)));
+}
+// Vercel sits behind one proxy; without this every visitor would share one rate limit.
+if (process.env.VERCEL) app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use((_req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY'});next();});
 app.use('/api',(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+// Only the application form carries a file, so only it gets a larger body limit.
+app.use('/api/public/candidates/apply', express.json({limit:'3mb'}));
 app.use(express.json({limit:'100kb'}));
 app.use('/api',(req,res,next)=>{
   const stack=[req.body,req.query];
