@@ -3,6 +3,8 @@
  *   <script src="https://YOUR-HR-SUITE/careers-widget.js" data-company="WORKSPACE_ID" async></script>
  * Optional: data-title, data-accent="#06675c", data-target="element-id",
  *           data-api="https://api-host", data-general="off" (no general applications).
+ * Department cards: any element on the page with data-team="Engineering" filters the list to
+ * that team. A ".dept-card__count" or "[data-team-count]" inside it shows the open positions.
  */
 (function () {
   'use strict';
@@ -59,13 +61,45 @@
     }
 
     var jobs = [];
+    var team = '';
+    var cards = [];
+
+    function sameTeam(job, value) {
+      return String(job.team || '').trim().toLowerCase() === String(value || '').trim().toLowerCase();
+    }
+
+    function markCards() {
+      cards.forEach(function (card) {
+        card.setAttribute('aria-pressed', String(Boolean(team) && card.getAttribute('data-team') === team));
+      });
+    }
+
+    function pick(value) {
+      team = value;
+      markCards();
+      list();
+      host.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    // The website's own department cards; only their count and pressed state are touched.
+    function wireCards() {
+      cards = Array.prototype.slice.call(document.querySelectorAll('[data-team]'));
+      cards.forEach(function (card) {
+        var value = card.getAttribute('data-team');
+        var count = card.querySelector('[data-team-count], .dept-card__count');
+        if (count) count.textContent = '(' + jobs.filter(function (job) { return sameTeam(job, value); }).length + ')';
+        card.addEventListener('click', function () { pick(team === value ? '' : value); });
+      });
+      markCards();
+    }
 
     function meta(job) {
-      return [job.workLocation, job.employmentType, job.experience].filter(Boolean).join(' · ');
+      return [job.team, job.workLocation, job.employmentType, job.experience].filter(Boolean).join(' · ');
     }
 
     function list(focusId) {
-      var cards = jobs.map(function (job) {
+      var shown = team ? jobs.filter(function (job) { return sameTeam(job, team); }) : jobs;
+      var items = shown.map(function (job) {
         var details = el('div', { class: 'body' });
         details.hidden = true;
         details.textContent = [job.description, job.requirements && 'Requirements:\n' + job.requirements]
@@ -84,10 +118,13 @@
           details,
         ]);
       });
-      if (!jobs.length) cards.push(el('div', { class: 'note', text: 'There are no open positions right now.' }));
-      if (general) cards.push(el('button', { type: 'button', class: 'plain',
+      if (!shown.length) items.push(el('div', { class: 'note',
+        text: team ? 'There are no open positions in ' + team + ' right now.' : 'There are no open positions right now.' }));
+      if (team) items.unshift(el('p', {}, [el('button', { type: 'button', class: 'plain', text: 'Show all teams',
+        onclick: function () { pick(''); } })]));
+      if (general) items.push(el('button', { type: 'button', class: 'plain',
         text: 'Send a general application', onclick: function () { form(null); } }));
-      show(cards);
+      show(items);
       if (focusId) {
         var back = box.querySelector('[data-job="' + focusId + '"]');
         if (back) back.focus();
@@ -162,7 +199,7 @@
       if (!company) return show([el('div', { class: 'note', text: 'No company is set for this careers page.' })]);
       show([el('div', { class: 'note', text: 'Loading openings…' })]);
       request('/api/public/jobs?tenantId=' + encodeURIComponent(company))
-        .then(function (rows) { jobs = Array.isArray(rows) ? rows : []; list(); })
+        .then(function (rows) { jobs = Array.isArray(rows) ? rows : []; list(); wireCards(); })
         .catch(function () {
           show([el('div', { class: 'note' }, [el('p', { text: 'Openings could not be loaded.' }),
             el('button', { type: 'button', class: 'plain', text: 'Try again', onclick: load })])]);

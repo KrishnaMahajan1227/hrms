@@ -12,6 +12,8 @@ const JobSchema = new mongoose.Schema({
 
   description: { type: String, default: '' },
   requirements: { type: String, default: '' },
+  // Shown on careers websites and used by their department cards.
+  team: { type: String, default: '', trim: true, maxlength: 60 },
   workLocation: { type: String, default: '', maxlength: 120 },
   experience: { type: String, default: '', maxlength: 60 },
 

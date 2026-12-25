@@ -41,7 +41,7 @@ test('careers website to hiring', { skip: !process.env.TEST_MONGO_URI, timeout: 
   const admin = (await call(null, 'POST', '/auth/login', { email: 'admin@acme.test', password })).token;
   const otherAdmin = (await call(null, 'POST', '/auth/login', { email: 'admin@other.test', password })).token;
 
-  const job = await call(admin, 'POST', '/jobs', { title: 'React Developer', workLocation: 'Remote' });
+  const job = await call(admin, 'POST', '/jobs', { title: 'React Developer', workLocation: 'Remote', team: 'Engineering' });
   const listed = () => call(null, 'GET', '/public/jobs?tenantId=Acme');
   const apply = (extra, expected = 201) => call(null, 'POST', '/public/candidates/apply',
     { tenantId: 'Acme', name: 'Asha', email: 'asha@example.test', jobId: job._id, ...extra }, expected);
@@ -50,6 +50,7 @@ test('careers website to hiring', { skip: !process.env.TEST_MONGO_URI, timeout: 
     assert.equal((await listed()).length, 0);
     await call(admin, 'PUT', `/jobs/${job._id}/status`, { status: 'Open' });
     assert.equal((await listed())[0].workLocation, 'Remote');
+    assert.equal((await listed())[0].team, 'Engineering');
   });
   await t.test('any website may call the careers API, but not private APIs', async () => {
     const origin = { Origin: 'https://company-site.example' };

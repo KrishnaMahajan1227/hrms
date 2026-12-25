@@ -2,7 +2,7 @@ const { body, query, validationResult } = require('express-validator');
 const Job = require('../models/Job');
 const Candidate = require('../models/Candidate');
 
-const editable = ['title','code','departmentId','designationId','locationId','description','requirements','workLocation','experience','employmentType','status'];
+const editable = ['title','code','departmentId','designationId','locationId','description','requirements','team','workLocation','experience','employmentType','status'];
 
 const validateUpsert = [
   body('title').isString().notEmpty(),

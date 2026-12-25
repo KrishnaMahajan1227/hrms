@@ -9,7 +9,7 @@ import '../styles/hiring.css';
 
 const api = (p) => `${apiBase}${p}`;
 const authHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
-const emptyJob = { _id: null, title: '', code: '', workLocation: '', experience: '', description: '',
+const emptyJob = { _id: null, title: '', code: '', team: '', workLocation: '', experience: '', description: '',
   requirements: '', employmentType: 'Full-Time', status: 'Draft' };
 const tone = { Draft: 'secondary', Open: 'success', Closed: 'dark' };
 
@@ -56,8 +56,8 @@ export default function JobsPage() {
     event.preventDefault();
     setBusy('save'); setFormErr('');
     try {
-      const { _id, title, code, workLocation, experience, description, requirements, employmentType, status } = form;
-      const body = { title, code, workLocation, experience, description, requirements, employmentType, status };
+      const { _id, title, code, team, workLocation, experience, description, requirements, employmentType, status } = form;
+      const body = { title, code, team, workLocation, experience, description, requirements, employmentType, status };
       await axios[_id ? 'put' : 'post'](api(_id ? `/api/jobs/${_id}` : '/api/jobs'), body, authHeaders());
       setForm(null); setMsg('Job saved'); await load();
     } catch (e) {
@@ -126,7 +126,7 @@ export default function JobsPage() {
           <div className="hire-card hire-row" key={job._id}>
             <div>
               <h2>{job.title} <Badge bg={tone[job.status]}>{job.status === 'Open' ? 'Live' : job.status}</Badge></h2>
-              <p className="hire-muted">{[job.code, job.workLocation, job.employmentType, job.experience].filter(Boolean).join(' · ')}</p>
+              <p className="hire-muted">{[job.code, job.team, job.workLocation, job.employmentType, job.experience].filter(Boolean).join(' · ')}</p>
               <Link to={`/recruitment?jobId=${job._id}`}>
                 {job.applicants} applicant{job.applicants === 1 ? '' : 's'}{job.newApplicants ? ` (${job.newApplicants} new)` : ''}
               </Link>
@@ -152,6 +152,12 @@ export default function JobsPage() {
                 {field('title', 'Job title *', { required: true })}
                 <Row>
                   <Col md={6}>{field('code', 'Job code', { placeholder: 'ENG-01' })}</Col>
+                  <Col md={6}>
+                    {field('team', 'Team / department', { list: 'job-teams', placeholder: 'Engineering', maxLength: 60 })}
+                    <datalist id="job-teams">
+                      {[...new Set(['Engineering', 'Design', 'Business', ...(rows || []).map((job) => job.team).filter(Boolean)])].map((t) => <option key={t} value={t} />)}
+                    </datalist>
+                  </Col>
                   <Col md={6}>{field('workLocation', 'Location', { placeholder: 'Ahmedabad / Remote', maxLength: 120 })}</Col>
                   <Col md={6}>{field('experience', 'Experience', { placeholder: '2–4 years', maxLength: 60 })}</Col>
                   <Col md={6}>

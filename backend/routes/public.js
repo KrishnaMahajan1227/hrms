@@ -33,7 +33,7 @@ router.get('/jobs',
     const errors = validationResult(req);
     if (!errors.isEmpty()) return send400(res, errors.array());
     const rows = await Job.find({ tenantId: req.query.tenantId, status: 'Open' })
-      .select('title code employmentType workLocation experience description requirements createdAt')
+      .select('title code employmentType team workLocation experience description requirements createdAt')
       .sort({ createdAt: -1 });
     res.json(rows);
   }

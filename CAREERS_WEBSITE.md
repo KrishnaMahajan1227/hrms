@@ -17,6 +17,9 @@ Recruitment → Applied mein aati hai aur HR/Admin ko notification milta hai.
 
 `AAPKA-HR-SUITE-DOMAIN` aur `MEGVICA-KA-ID` "Copy code" wale text se aayenge.
 
+Department cards: jis element par `data-team="Engineering"` hai, woh us team ki jobs filter karta hai aur
+uske `.dept-card__count` mein open jobs ki ginti aati hai. Job banate waqt **Team / department** mein wahi naam likhein.
+
 Optional settings (script tag par):
 - `data-accent="#1d4ed8"` button ka rang
 - `data-title="Open roles"` heading (`data-title=""` se heading hat jaati hai)
