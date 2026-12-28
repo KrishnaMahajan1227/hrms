@@ -1,8 +1,8 @@
 const WorkRequest = require('../models/WorkRequest');
 const Attendance = require('../models/Attendance');
-const { lockSchedule, requireOpenPeriod } = require('../utils/attendancePolicy');
+const { lockSchedule, requireOpenPeriod, fullAbsence } = require('../utils/attendancePolicy');
 const mongoose = require('mongoose');
-const { managerScope, fail } = require('../utils/workforce');
+const { managerScope, fail, dayStart } = require('../utils/workforce');
 const { approvalScope, approverUsers } = require('../utils/approvers');
 const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const Leave = require('../models/Leave');
@@ -149,6 +149,11 @@ const updateLeave = async (req, res) => {
       if (!leave.decisionNote || leave.decisionNote.length > 1000) fail(400, 'Enter a rejection reason of up to 1000 characters');
     }
     const days = leave.chargedDays ?? await calculateLeaveDays({ tenantId, startDate: leave.startDate, endDate: leave.endDate, employeeLocation: employee.location });
+    const coveredDays = { $gte:dayStart(leave.startDate), $lt:new Date(+dayStart(leave.endDate)+86400000) };
+    if (status === 'Manager_Approved' && fullAbsence(leave) &&
+        await Attendance.exists({tenantId,employeeId:employee._id,date:coveredDays,
+          $or:[{clockIn:{$ne:null}},{status:{$in:['Present','Half-Day']}}]}).session(session))
+      fail(409,'Attendance already exists for this leave. Resolve the conflict before approving.');
     const balance = 'leaveBalance.' + leave.leaveType;
     // Earlier releases charged at HR approval. Honour that charge for in-flight legacy requests.
     const previouslyCharged = leave.status === 'HR_Approved' && leave.balanceVersion !== 2;
@@ -161,7 +166,7 @@ const updateLeave = async (req, res) => {
     if (status === 'Manager_Approved') {
       const attendanceStatus = ['wfh','on-duty'].includes(leave.leaveType) ? 'Present' : leave.isHalfDay ? 'Half-Day' : 'On-Leave';
       await Attendance.updateMany({ tenantId, employeeId: employee._id, status: 'Absent', clockIn: null,
-        date: { $gte: leave.startDate, $lte: leave.endDate } }, { $set: { status: attendanceStatus, notes: 'Auto-marked from approved leave' } }, { session });
+        date: coveredDays }, { $set: { status: attendanceStatus, notes: 'Auto-marked from approved leave' } }, { session });
     }
     if (status === 'Manager_Approved') leave.managerApprover = actorId;
     leave.status = status;

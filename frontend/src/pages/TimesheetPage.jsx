@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useContext, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { ChevronLeft, ChevronRight, Lock, Pencil, Trash2 } from 'lucide-react';
 import { apiBase } from '../api';
@@ -224,8 +224,11 @@ function Workspace() {
   const ready = data?.date === date && data?.mine === mine;
   const today = data?.access.today || iso(new Date());
   const unlocked = data?.access.unlocked.includes(date);
-  const open = ready && (date === today || unlocked);
+  const week = ready && mine ? data.sheets[0] : null;
+  const monday = move(date,-dayIndex(date));
   const rows = ready && mine ? dayRows(data.sheets[0], date) : [];
+  const weeklyLock = week?.status==='Pending' || (week?.status==='Approved' && date===today && rows.some(r=>!isBreak(r)));
+  const open = ready && !weeklyLock && (date === today || unlocked);
   const go = (value) => { if (value && value <= today) { setDate(value); setNotice(''); } };
   const set = (values) => { setForm((f) => ({ ...f, ...values })); setNotice(''); };
   const tasks = (data?.tasks || []).filter((t) => t.status !== 'Completed' &&
@@ -278,6 +281,13 @@ function Workspace() {
     const next = rows.filter((x) => x !== r);
     if (await store(next, 'Entry deleted.')) reset(next);
   }
+  function sendWeek() {
+    const withdraw=week.status==='Pending';
+    const label=short(monday)+' – '+short(move(monday,6));
+    if(!window.confirm((withdraw?'Withdraw the submitted week':'Submit '+duration(week.totalHours)+' for approval')+' ('+label+')?')) return;
+    run(()=>axios.post(url+'/'+week._id+'/submit',{withdraw,revision:week.updatedAt}),
+      withdraw?'Week returned to draft.':'Week submitted to your reviewer.');
+  }
   function decide(id, status) {
     const decisionNote = status === 'Rejected' ? window.prompt('Reason for rejection') : '';
     if (status === 'Rejected' && !decisionNote?.trim()) return;
@@ -323,6 +333,15 @@ function Workspace() {
               <button onClick={() => setParams({}, { replace: true })}>Review now</button>
             </div>
           )}
+          {week && week.totalHours>0 && <section className="td-week-status">
+            <div><small>Week of {short(monday)} – {short(move(monday,6))}</small>
+              <strong>{duration(week.totalHours)} <span>{week.status==='Pending'?'Awaiting approval':week.status}</span></strong>
+              {week.rejectReason&&<p>Reviewer feedback · {week.rejectReason}</p>}
+              {week.status==='Approved' && <p>{open?'Saving new work returns this week to draft. Submit it again for approval.':'To correct a past day, request regularisation and resubmit after editing.'}</p>}
+            </div>
+            {week.status!=='Approved'&&<button className={weeklyLock?'':'td-primary'} onClick={sendWeek} disabled={busy||!!editing}>
+              {weeklyLock?'Withdraw submission':week.status==='Rejected'?'Resubmit week':'Submit week'}</button>}
+          </section>}
           {opened.length > 0 && (
             <div className="td-alert ok"><b>Approved. Fill within 24 hours:</b>
               {opened.map((d) => <button key={d} onClick={() => go(d)}>{short(d)}</button>)}
@@ -358,6 +377,9 @@ function Workspace() {
 
       {ready && !mine && (
         <>
+          <section className="td-week-status"><div><strong>Weekly approvals</strong>
+            <small>Review submitted weeks together or return individual entries for correction.</small></div>
+            <Link to="/approvals?kind=sheets">Review &amp; bulk approve →</Link></section>
           {data.requests.map((r) => (
             <div className="td-card td-request" key={r._id}>
               <span><b>{r.employeeId?.name}</b> wants to change {r.dates.map(nice).join(', ')}<small>{r.reason}</small></span>

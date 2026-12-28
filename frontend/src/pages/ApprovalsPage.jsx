@@ -1,3 +1,5 @@
+import { duration } from '../components/time';
+import '../styles/approvals.css';
 import {
   Inbox,
   CalendarDays,
@@ -22,6 +24,7 @@ const dt = (v) =>
   v
     ? new Date(v).toLocaleDateString("en-GB", {
         day: "numeric",
+        timeZone: "Asia/Kolkata",
         month: "short",
         year: "numeric",
       })
@@ -31,7 +34,10 @@ function Queue() {
   const kind = ["requests", "sheets", "leaves"].includes(params.get("kind"))
     ? params.get("kind")
     : "all";
+  const [selected,select]=useState([]);
+  const [progress,showProgress]=useState('');
   const setKind = (next) => {
+    select([]);
     setReject("");
     search("");
     update({ kind: next }, { replace: true });
@@ -53,11 +59,12 @@ function Queue() {
     const { signal } = controller;
     try {
       const queue = await loadApprovals(
-        async (path) => (await axios.get(api + path, { signal, fresh })).data,
+        async (path) => (await axios.get(api + path, { signal, fresh, params:path==="/workplace/approvals"?{weeks:1}:undefined })).data,
         user,
       );
       if (signal.aborted) return;
-      setData(queue);
+      const weeks=(queue.weeks||[]).map(w=>({...w,weekly:true,createdAt:w.updatedAt}));
+      setData({...queue,sheets:[...weeks,...queue.sheets]});
       setLoaded(true);
       setLoadError("");
     } catch (e) {
@@ -74,28 +81,28 @@ function Queue() {
     load();
     return () => active.current?.abort();
   }, [load]);
-  useQuietRefresh(load, !busy && !reject);
+  useQuietRefresh(load, !busy && !reject && !selected.length);
+  const signature=r=>r._id+'-'+(r.updatedAt||r.createdAt||'');
+  function submitWeeks(weeks, approved, reason) {
+    return axios.post(api+'/timesheets/bulk-'+(approved?'approve':'reject'),{
+      ids:weeks.map(r=>r._id), revisions:Object.fromEntries(weeks.map(r=>[r._id,r.updatedAt])), reason
+    });
+  }
+  function perform(group,row,approved,reason) {
+    if(row.weekly) return submitWeeks([row],approved,reason);
+    const path=group==='requests'?'/workplace/requests/':group==='sheets'?'/timesheets/requests/':'/leaves/';
+    return axios.put(api+path+row._id,{
+      status:approved?(group==='leaves'?'Manager_Approved':'Approved'):'Rejected',
+      decisionNote:approved?'':reason, rejectReason:approved?'':reason
+    });
+  }
   async function decide(group, row, approved) {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const path =
-        group === "requests"
-          ? "/workplace/requests/" + row._id
-          : group === "sheets"
-            ? "/timesheets/requests/" + row._id
-            : "/leaves/" + row._id;
-      const status = !approved
-        ? "Rejected"
-        : group === "leaves"
-          ? "Manager_Approved"
-          : "Approved";
-      await axios.put(api + path, {
-        status,
-        decisionNote: approved ? "" : reason,
-        rejectReason: approved ? "" : reason,
-      });
+      await perform(group,row,approved,reason);
+      select([]);
       setReject("");
       setReason("");
       await load();
@@ -110,7 +117,7 @@ function Queue() {
     [order, sort] = useState("old");
   const groups = [
     ["requests", "Attendance", "/requests", Clock3],
-    ["sheets", "Timesheet changes", "/timesheets", Timer],
+    ["sheets", "Timesheets", "/timesheets", Timer],
     ["leaves", "Leave", "/leaves?view=team", CalendarDays],
   ];
   const all = groups.flatMap(([key, label, path]) =>
@@ -137,6 +144,33 @@ function Queue() {
         : (order === "old" ? 1 : -1) *
           ((Date.parse(a.r.createdAt) || 0) - (Date.parse(b.r.createdAt) || 0)),
     );
+  const chosen=visible.filter(({r})=>selected.includes(signature(r)));
+  const batch=visible.slice(0,50);
+  const allChecked=batch.length>0 && batch.every(({r})=>selected.includes(signature(r)));
+  async function bulk() {
+    if(!chosen.length || !window.confirm('Approve '+chosen.length+' selected request(s)? Each decision will be recorded.')) return;
+    setBusy(true); setError(''); setMessage(''); setReject('');
+    const weeks=chosen.filter(({r})=>r.weekly);
+    const singles=chosen.filter(({r})=>!r.weekly);
+    let count=0;
+    const failures=[];
+    try {
+      showProgress('Approving '+chosen.length+'…');
+      // Weekly timesheets are one transaction. Other types use their existing decision endpoints.
+      if (weeks.length) {
+        try { await submitWeeks(weeks.map(({r})=>r),true,''); count+=weeks.length; }
+        catch(e) { failures.push('Weekly timesheets — '+(e.response?.data?.message||'Check the refreshed list.')); }
+      }
+      for (const [index,{key,r,name}] of singles.entries()) {
+        try { await perform(key,r,true,''); count++; }
+        catch(e) { failures.push(name+' — '+(e.response?.data?.message||'Check the refreshed list.')); }
+        showProgress('Processed '+(weeks.length+index+1)+' of '+chosen.length);
+      }
+      select([]); await load(true);
+      if(count) setMessage(count+' of '+chosen.length+' approved.');
+      if(failures.length) setError((chosen.length-count)+' unconfirmed. '+failures.join(' · '));
+    } finally {showProgress('');setBusy(false);}
+  }
   const clock = (v) =>
     v
       ? new Date(v).toLocaleTimeString("en-IN", {
@@ -191,7 +225,7 @@ function Queue() {
               value={query}
               aria-label="Search requests"
               onChange={(e) => {
-                search(e.target.value);
+                select([]);search(e.target.value);
               }}
               placeholder="Search employee or request"
             />
@@ -208,12 +242,21 @@ function Queue() {
           <button
             aria-label="Refresh requests"
             title="Refresh requests"
-            onClick={() => load(true)}
+            onClick={() => {select([]);load(true);}}
             disabled={busy}
           >
             <RefreshCw size={16} />
           </button>
         </div>
+        {loaded&&visible.length>0&&<div className="review-bulk">
+          <label><input type="checkbox" checked={allChecked} disabled={busy}
+            onChange={()=>select(allChecked?[]:batch.map(({r})=>signature(r)))}/>
+            {visible.length>50?'Select first 50':'Select all'}<small>{chosen.length} selected</small>
+          </label>
+          <button type="button" disabled={busy||!chosen.length} onClick={bulk}>
+            <CheckCheck size={17}/> {progress||'Approve selected'+(chosen.length?' ('+chosen.length+')':'')}
+          </button>
+        </div>}
         {loadError && (
           <div role="alert" className="alert alert-danger m-3">
             {loadError} <button onClick={()=>load(true)}>Retry</button>
@@ -263,8 +306,12 @@ function Queue() {
         )}
         {loaded &&
           visible.map(({ key, label, r, name, path }) => (
-            <article key={r._id} className={"review-item " + key}>
+            <article key={r._id} className={"review-item " + key} data-selected={selected.includes(signature(r))}>
               <div className="review-person">
+                <input type="checkbox" aria-label={'Select '+name+' '+(r.weekly?'week '+dt(r.weekStart):label)}
+                  checked={selected.includes(signature(r))}
+                  disabled={busy||(!selected.includes(signature(r))&&chosen.length>=50)}
+                  onChange={e=>select(e.target.checked?[...selected,signature(r)]:selected.filter(x=>x!==signature(r)))}/>
                 <b>
                   {name
                     .trim()
@@ -286,14 +333,14 @@ function Queue() {
                     ? r.kind
                     : key === "leaves"
                       ? r.leaveType
-                      : "Timesheet change"}{" "}
+                      : r.weekly?"Weekly timesheet":"Timesheet change"}{" "}
                   <ArrowUpRight size={13} />
                 </Link>
                 <div>
                   {key === "requests"
                     ? dt(r.date)
                     : key === "sheets"
-                      ? r.dates.map(dt).join(", ")
+                      ? r.weekly?"Week of "+dt(r.weekStart)+" · "+duration(r.totalHours):r.dates.map(dt).join(", ")
                       : dt(r.startDate) +
                         (r.startDate === r.endDate
                           ? ""
@@ -304,6 +351,13 @@ function Queue() {
                     {clock(r.clockIn)} – {clock(r.clockOut)}
                   </div>
                 )}
+                {r.weekly&&r.entries?.length>0&&<details className="review-week"><summary>View entries</summary>
+                  {r.entries.map((entry,index)=><div key={index}>
+                    <strong>{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][entry.day]} · {entry.task||entry.project||'Work'}</strong>
+                    <small>{[entry.project,entry.start&&entry.start+'–'+entry.end,entry.isBreak?'Break':duration(entry.hours),entry.notes].filter(Boolean).join(' · ')}</small>
+                  </div>)}
+                </details>}
+                {r.isHalfDay&&<small>Half day · {r.halfDaySession}</small>}
                 {r.reason && <small>{r.reason}</small>}
               </div>
               <div className="decision">

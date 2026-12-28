@@ -5,6 +5,10 @@ const c = require('../controllers/timesheetController');
 const everyone = [authMiddleware, roleMiddleware(['Employee','HR','Manager','Admin'])];
 const reviewers = [authMiddleware, roleMiddleware(['HR','Manager','Admin'])];
 
+const weeks = require('../controllers/weekApproval');
+router.post('/bulk-approve', reviewers, weeks.decide);
+router.post('/bulk-reject', reviewers, weeks.decide);
+router.post('/:id/submit', everyone, weeks.submit);
 router.get('/', everyone, c.validateList, c.listTimesheets);
 router.put('/day', everyone, c.saveDay);
 router.get('/open', everyone, c.openDays);

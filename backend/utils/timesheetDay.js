@@ -35,6 +35,10 @@ async function changeDay(u, date, session, change) {
   const { weekStart, day } = weekOf(date);
   await requireOpenDay(u.tenantId, u.employeeId, date, session);
   let sheet = await Sheet.findOne({ tenantId: u.tenantId, employeeId: u.employeeId, weekStart }).session(session);
+  if (sheet?.status === 'Pending') fail(409,'Withdraw the submitted week before editing it.');
+  // An early approval must not prevent logging a later workday in the same week.
+  // New work resets the week to Draft and requires a new approval.
+  if (sheet?.status === 'Approved' && date === today() && sheet.entries.some(e=>e.day===day && !isBreakRow(e))) fail(409,'This week was approved. Request a correction once the day closes.');
   const before = sheet?.entries.map(e => e.toObject()) || [];
   const changed = change(before, day, sheet);
   checkOverlap(changed, day);

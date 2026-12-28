@@ -1,3 +1,6 @@
+import PunchButton from '../components/PunchButton';
+import AttendanceSettings from '../components/AttendanceSettings';
+import PunchEvidence from '../components/PunchEvidence';
 import { localDay as ymd, localMinute, punchInstant } from '../localDate.mjs';
 import { calendarRange } from '../routes/preload';
 import { apiBase } from '../api';
@@ -129,21 +132,18 @@ export default function AttendancePage() {
   },[isEmployee,today?.clockIn,today?.clockOut,today?.breaks]);
 
   // -------- punch --------
-  const getLocation = () => new Promise((resolve) => {
-    if (!navigator.geolocation) return resolve('');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve(`${pos.coords.latitude.toFixed(6)},${pos.coords.longitude.toFixed(6)}`),
-      () => resolve(''),
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
-    );
-  });
-
+  const blocked = today?.status==='On-Leave' && !today.clockIn;
+  const recorded = async record => {
+    inFlight.current?.abort();
+    setToday(record);
+    setMsg(record.clockOut?'Checked out':'Checked in');
+    await load();
+  };
   const punch = async (type, kind) => {
     setBusy(true); setErr(''); setMsg('');
     try {
-      const loc = type.startsWith('punch') ? await getLocation() : '';
       inFlight.current?.abort();
-      const {data:record} = await axios.post(api(`/api/attendance/${type}`), { method: 'web', location: loc, kind }, authHeaders());
+      const {data:record} = await axios.post(api(`/api/attendance/${type}`), { kind }, authHeaders());
       setMsg({'punch-in':'Checked in','punch-out':'Checked out','break-start':'Break started','break-end':'Break ended'}[type]);
       setToday(record);
       await load();
@@ -343,6 +343,7 @@ export default function AttendancePage() {
               <h1 className="attn-title">Attendance</h1>
               
             </div>
+            {canHR && !isEmployee && <AttendanceSettings onSaved={text=>{setMsg(text);setErr('');}}/>}
             {role!=='Employee' && <ViewSwitch name="attendance" mine={isEmployee} disabled={busy}
               onChange={mine=>setParams(mine?{}:{view:'team'},{replace:true})}/>}
           </div>
@@ -376,12 +377,15 @@ export default function AttendancePage() {
                           : (today?.hoursWorked?.toFixed(2) || '0.00')}
                       </div>
                       {today?.breakMinutes>0&&<small>Breaks: {Math.round(today.breakMinutes)} min</small>}
-                      <div className="mt-2">
-                        {!today?.clockIn && <Button className="attn-btn-primary" onClick={() => punch('punch-in')} disabled={busy || !punchReady}>Punch In</Button>}
+                      <div className="mt-2 pv-punch-row">
+                        {blocked?<strong role="status">Approved leave today</strong>:!today?.clockIn &&
+                          <PunchButton className="btn attn-btn-primary" action="punch-in" disabled={busy || !punchReady}
+                            onRecord={recorded} onError={setErr}>Punch In</PunchButton>}
                         {today?.clockIn && !today?.clockOut && (today.breaks?.some(b=>!b.end)
                           ? <Button size='sm' variant='outline-secondary' className='me-2' disabled={busy} onClick={()=>punch('break-end')}>End break</Button>
                           : [['lunch','Lunch break'],['short','Short break']].map(([kind,label])=><Button key={kind} size='sm' variant='outline-secondary' className='me-2' disabled={busy} onClick={()=>punch('break-start',kind)}>{label}</Button>))}
-                        {today?.clockIn && !today?.clockOut && <Button variant="danger" className="attn-btn-danger" onClick={() => punch('punch-out')} disabled={busy}>Punch Out</Button>}
+                        {today?.clockIn && !today?.clockOut && <PunchButton className="btn btn-danger attn-btn-danger" action="punch-out" disabled={busy}
+                          onRecord={recorded} onError={setErr}>Punch Out</PunchButton>}
                         {today?.clockIn && today?.clockOut && <Button variant="outline-secondary" disabled>Completed</Button>}
                       </div>
                     </Card.Body>
@@ -555,7 +559,7 @@ export default function AttendancePage() {
                   {detail.leave && (
                     <Alert variant="info">
                       🏝 <strong>Approved Leave</strong>
-                      <div>Type: {detail.leave.type || '—'}</div>
+                      <div>Type: {detail.leave.leaveType || '—'}</div>
                       {detail.leave.isHalfDay ? <div>Duration: Half-Day {detail.leave.halfDaySession ? `(${detail.leave.halfDaySession})` : ''}</div> : <div>Duration: Full Day</div>}
                       <div>From: {new Date(detail.leave.startDate).toLocaleDateString()} • To: {new Date(detail.leave.endDate).toLocaleDateString()}</div>
                       {detail.leave.notes && <div className="text-muted"><em>{detail.leave.notes}</em></div>}
@@ -567,6 +571,7 @@ export default function AttendancePage() {
                       <p><strong>Clock In:</strong> {detail.rec.clockIn ? new Date(detail.rec.clockIn).toLocaleTimeString() : '—'}</p>
                       <p><strong>Clock Out:</strong> {detail.rec.clockOut ? new Date(detail.rec.clockOut).toLocaleTimeString() : '—'}</p>
                       <p><strong>Hours:</strong> {Number(detail.rec.hoursWorked || 0).toFixed(2)}</p>
+                      <PunchEvidence record={detail.rec}/>
                       {detail.rec.location && <p><strong>Location:</strong> <a href={`https://maps.google.com/?q=${detail.rec.location}`} target="_blank" rel="noreferrer">{detail.rec.location}</a></p>}
                       {detail.rec.notes && <p className="text-muted mb-0"><em>{detail.rec.notes}</em></p>}
                     </>
@@ -708,7 +713,7 @@ export default function AttendancePage() {
                           <tr>
                             <th>Date</th><th>Employee</th><th>Clock In</th><th>Clock Out</th>
                             <th>Status</th><th>Hours</th><th>Late</th><th>Overtime (mins)</th>
-                            <th>Method</th><th>Location</th>{canHR && <th style={{ width: 110 }}>Action</th>}
+                            <th>Method</th><th>Verification</th>{canHR && <th style={{ width: 110 }}>Action</th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -723,7 +728,7 @@ export default function AttendancePage() {
                               <td>{r.isLate ? 'Yes' : 'No'}</td>
                               <td>{r.overtimeMins || 0}</td>
                               <td>{r.method}</td>
-                              <td>{r.location}</td>
+                              <td>{r.verifiedUntil && Date.parse(r.verifiedUntil)>Date.now()?<PunchEvidence record={r}/>:r.location || (r.verifiedUntil?'Expired':'—')}</td>
                               {canHR && <td><Button size="sm" className="attn-btn-outline" disabled={!r.employeeId?._id || r.employeeId._id===user.employeeId} title={r.employeeId?._id===user.employeeId?"Ask another reviewer to correct your attendance":undefined} onClick={() => {
                                 setFormAdmin({
                                   employeeId: r.employeeId?._id || '',

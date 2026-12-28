@@ -1,0 +1,25 @@
+body .review .review-bulk{background:#f1f8f5;border-top:1px solid var(--stroke);padding-block:13px}
+.review-bulk label,.review-bulk button{display:inline-flex;align-items:center;gap:10px;font-weight:620;font-size:14px}
+.review-bulk label{cursor:pointer}
+.review-bulk small{font-size:13px;font-weight:490;color:var(--surface-muted)}
+body .review .review-bulk button{background:var(--action);color:#fff;border:0;min-height:40px}
+body .review .review-bulk button:enabled:hover{background:var(--action-hover)}
+body .review :is(.review-person,.review-bulk) input[type=checkbox]{flex:none;width:18px;height:18px;margin:0;cursor:pointer;accent-color:var(--action)}
+.review .review-person b{flex:none}
+.review .review-item[data-selected=true]{background:#f7fbf9;box-shadow:inset 3px 0 var(--action)}
+.review .review-item>div{min-width:0}
+.review-week{margin-top:9px}
+.review-week summary{font-size:13px;font-weight:600;color:var(--action);cursor:pointer}
+.review-week>div{padding:8px 0;border-bottom:1px solid var(--stroke);font-size:13px}
+.review .review-panel nav{overflow-x:auto;scrollbar-width:thin}
+@media(max-width:760px){
+ body .review .review-bulk{padding:14px 16px}
+ .review .review-bulk button{justify-content:center;flex:1 1 180px}
+ body .review .review-item{padding:18px 16px;gap:14px}
+ body .review .review-person{gap:10px}
+ .review .review-item form{flex-wrap:wrap}
+ .review .review-item form input{flex-basis:100%}
+}
+/* Keep the action buttons below expanded entries on a narrow screen. */
+body .studio .review .review-item .decision{position:static;background:transparent}
+.review .review-week small{display:block;overflow-wrap:anywhere}

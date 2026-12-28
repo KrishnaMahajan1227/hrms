@@ -6,7 +6,7 @@ const User = require('../models/User');
 const Attendance = require('../models/Attendance');
 const Holiday = require('../models/Holiday');
 const Leave = require('../models/Leave');
-const { lockSchedule, requireOpenPeriod } = require('../utils/attendancePolicy');
+const { lockSchedule, requireOpenPeriod, checkWorkingDay } = require('../utils/attendancePolicy');
 const Request = require('../models/WorkRequest');
 const Bulletin = require('../models/Bulletin');
 const Audit = require('../models/AuditLog');
@@ -41,7 +41,7 @@ router.get('/overview', async (req, res) => {
   const Unlock = require('../models/TimesheetUnlock');
   const approval = reviewer ? await require('../utils/approvers').approvalScope(req.user) : [];
   const date = require('../utils/timesheetDay').today(), todayDay = (new Date(date+'T12:00:00').getDay()+6)%7;
-  const [updates, requests, sheets, leaves, mine, serviceActions, tasks] = await Promise.all([
+  const [updates, requests, sheets, leaves, mine, serviceActions, tasks, weeks] = await Promise.all([
     Bulletin.find(notices.activeFor(req.user,now)).select(notices.hidden).sort({ publishAt: -1 }).limit(4).lean(),
     reviewer ? Request.countDocuments(pending) : 0,
     reviewer ? Unlock.countDocuments({ tenantId, status:'Pending', $and:approval }) : 0,
@@ -49,8 +49,9 @@ router.get('/overview', async (req, res) => {
     employeeId ? Sheet.exists({ tenantId, employeeId, weekStart: monday, entries: { $elemMatch: { day: todayDay, isBreak: { $ne: true } } } }) : null,
     pendingServiceActions(req.user),
     employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status dueDate').sort({dueDate:1}).limit(5).lean():[],
+    reviewer ? Sheet.countDocuments({tenantId,status:'Pending',totalHours:{$gt:0},$and:approval}) : 0,
   ]);
-  res.json({ updates, requests, sheets, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), todayLogged: Boolean(mine) });
+  res.json({ updates, requests, sheets:sheets+weeks, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), todayLogged: Boolean(mine) });
 });
 
 router.get('/approvals',roleMiddleware(['Admin','HR','Manager']),async(req,res)=>{
@@ -61,6 +62,11 @@ router.get('/approvals',roleMiddleware(['Admin','HR','Manager']),async(req,res)=
   require('../models/TimesheetUnlock').find({...own,status:'Pending'}).populate('employeeId','name').sort({createdAt:1}).lean(),
   Leave.find({...own,status:{$in:['Pending','HR_Approved']}}).populate('employeeId','name').sort({createdAt:1}).lean()
  ]);
+ if (req.query.weeks==='1') {
+   const weeks=await require('../models/Timesheet').find({...own,status:'Pending',totalHours:{$gt:0}})
+     .populate('employeeId','name').sort({weekStart:1,updatedAt:1}).lean();
+   return res.json({requests,sheets,leaves,weeks});
+ }
  res.json({requests,sheets,leaves});
 });
 router.get('/notifications',async(req,res)=>{
@@ -127,6 +133,7 @@ router.post('/requests', async (req, res) => {
         data.holidayId = holiday._id;
       }
       await requireOpenPeriod(tenantId, data.date, data.date, session);
+      if (kind === 'Regularisation') await checkWorkingDay(tenantId,employeeId,data.date);
       if (kind === 'Optional holiday' && await Leave.exists({ tenantId, employeeId, status: { $nin: ['Rejected','Withdrawn'] },
         startDate: { $lte: data.date }, endDate: { $gte: data.date } }).session(session)) fail(409, 'An active leave request already covers this holiday');
       const [created] = await Request.create([data], { session });
@@ -167,6 +174,8 @@ router.put('/requests/:id', roleMiddleware(['Admin', 'HR', 'Manager']), async (r
       const existing = await Attendance.findOne(filter).session(session);
       let fields;
       if (row.kind === 'Regularisation') {
+        await checkWorkingDay(tenantId,row.employeeId,date);
+        if (existing?.status==='On-Leave') fail(409,'An approved absence covers this day.');
         const shift = await getEmployeeShift(tenantId, row.employeeId, date);
         const breaks=(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||row.clockOut,kind:b.kind}));
         const minutes=breakDuration(breaks,row.clockIn,row.clockOut);

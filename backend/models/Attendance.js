@@ -7,6 +7,7 @@ const attendanceSchema = new mongoose.Schema({
   // date normalized to 00:00:00.000
   date: { type: Date, required: true, index: true },
 
+  verifiedUntil: Date,
   clockIn: { type: Date },
   clockOut: { type: Date },
   breaks: [{start:{type:Date,required:true},end:{type:Date,default:null},kind:{type:String,enum:['lunch','short']}}],

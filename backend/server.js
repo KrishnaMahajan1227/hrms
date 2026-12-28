@@ -14,7 +14,7 @@ const { timingSafeEqual } = require('node:crypto');
 const { previousIndiaDate } = require('./utils/attendanceSchedule');
 const { createDatabaseInitializer, classify } = require('./config/runtimeDatabase');
 const RELEASE = 'hr-suite-2026.12.17';
-const PATCH = 'megvica-projects-3';
+const PATCH = 'attendance-approvals-1';
 
 // Routes
 const authRoutes = require('./routes/auth');
@@ -51,8 +51,9 @@ if (process.env.VERCEL) app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use((_req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY'});next();});
 app.use('/api',(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
-// Only the application form carries a file, so only it gets a larger body limit.
+// Larger JSON limits only for resumes and compressed camera captures.
 app.use('/api/public/candidates/apply', express.json({limit:'3mb'}));
+app.use(['/api/attendance/punch-in','/api/attendance/punch-out'],express.json({limit:'330kb'}));
 app.use(express.json({limit:'100kb'}));
 app.use('/api',(req,res,next)=>{
   const stack=[req.body,req.query];

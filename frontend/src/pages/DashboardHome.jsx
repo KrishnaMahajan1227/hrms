@@ -1,3 +1,4 @@
+import PunchButton from '../components/PunchButton';
 import {
   ArrowUpRight,
   Clock3,
@@ -58,7 +59,7 @@ export default function DashboardHome() {
       const { data } = await axios.post(
         apiBase +
           "/api/attendance/" +
-          (type || (punch?.clockIn ? "punch-out" : "punch-in")),
+          type,
         kind ? { kind } : {},
       );
       setPunch(data);
@@ -74,6 +75,7 @@ export default function DashboardHome() {
     sections.flatMap((section) => section.links.map((link) => link.path)),
   );
   const onBreak = punch?.breaks?.some((b) => !b.end);
+  const blocked = punch?.status==="On-Leave" && !punch.clockIn;
   const live = punch?.clockIn && !punch.clockOut;
   const links = [
     ["/employees", "Add employee", "?new=1"],
@@ -127,17 +129,15 @@ export default function DashboardHome() {
                               "en-US",
                               { hour: "numeric", minute: "2-digit" },
                             )
-                          : "Ready to check in"}
+                          : blocked ? "Approved leave today" : "Ready to check in"}
                 </span>
               </div>
               <div className="shift-controls">
-                {!punch?.clockOut && (
-                  <button
-                    disabled={!punchReady || punchBusy}
-                    onClick={() => punchNow()}
-                  >
+                {!punch?.clockOut && !blocked && (
+                  <PunchButton action={live?"punch-out":"punch-in"} disabled={!punchReady||punchBusy}
+                    onError={setError} onRecord={record=>{refreshRequest.current?.abort();setPunch(record);setVersion(n=>n+1);}}>
                     {live ? "Check out" : "Check in"}
-                  </button>
+                  </PunchButton>
                 )}
                 {live && onBreak && (
                   <button disabled={punchBusy} onClick={() => punchNow("break-end")}>

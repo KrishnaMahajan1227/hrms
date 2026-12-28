@@ -52,7 +52,16 @@ async function syncPunchBreaks(att, session) {
   const entries = netDay([...kept, ...rows.slice(0, Math.max(0, 100 - kept.length))], day);
   dropStaleBilling(before, entries);
   if (!sheet) sheet = new Sheet({ tenantId, employeeId, weekStart, status: 'Draft' });
-  Object.assign(sheet, { entries, totalHours: validateEntries(entries) });
+  // An attendance correction that changes submitted hours must return for review.
+  const totalHours = validateEntries(entries);
+  if (['Pending','Approved'].includes(sheet.status) && (Math.abs(sheet.totalHours-totalHours)>0.00001 ||
+      JSON.stringify(before.filter(e=>e.auto && e.day===day).map(e=>[e.start,e.end,e.task])) !==
+      JSON.stringify(entries.filter(e=>e.auto && e.day===day).map(e=>[e.start,e.end,e.task])))) {
+    sheet.status = 'Draft';
+    sheet.approverId = null;
+    sheet.rejectReason = '';
+  }
+  Object.assign(sheet, { entries, totalHours });
   await sheet.save({ session });
 }
 

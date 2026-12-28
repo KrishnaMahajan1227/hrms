@@ -1,0 +1,62 @@
+.pv-settings,.pv-evidence,.pv-site-tools button,.pv-location button{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--action);
+  font-weight:620;font-size:14px;line-height:1.3;border:1px solid #c8d9d5;border-radius:9px;background:#fff;padding:10px 13px;
+}
+.pv-settings:hover,.pv-evidence:hover,.pv-site-tools button:hover,.pv-location button:hover{background:#edf7f3}
+.pv-site-tools button:disabled{opacity:.5}
+.pv-evidence{padding:6px 9px;white-space:nowrap;font-size:13px}
+.pv-modal .modal-content{border:0;border-radius:18px;overflow:hidden;box-shadow:0 22px 60px #0b262740}
+.pv-modal .modal-header,.pv-modal .modal-body,.pv-modal .modal-footer{padding:20px 24px}
+.pv-modal .modal-footer{gap:10px;padding-block:15px}
+.pv-modal .modal-footer>*{margin:0}
+.pv-modal .modal-title{font-size:20px;letter-spacing:-.025em;font-weight:670}
+.pv-modal .modal-body{color:var(--surface-ink);font-size:14px;line-height:1.5}
+.pv-modal .btn{min-height:41px;font-size:14px}
+.pv-modal h3{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:650;margin:0;overflow-wrap:anywhere}
+.pv-modal h3 svg,.pv-modal .pv-switch>svg,.pv-disclosure svg{color:var(--action);flex-shrink:0}
+.pv-modal p,.pv-modal small{color:var(--surface-muted);margin:5px 0;font-size:14px}
+.pv-modal .alert{margin:12px 0 0}
+.pv-modal .pv-intro{margin:0 0 17px}
+.pv-switch{display:flex;gap:15px;align-items:center;padding:15px 0;cursor:pointer;border-top:1px solid var(--stroke)}
+.pv-switch span{flex:1}
+.pv-switch b{font-weight:640;font-size:15px}
+.pv-switch small{display:block;margin:2px 0 0}
+.pv-switch input[role=switch]{flex-shrink:0;appearance:none;cursor:pointer;width:44px;height:25px;border:none;border-radius:20px;background:#899b97;position:relative}
+.pv-switch input:before{content:"";position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:white;box-shadow:0 1px 4px #20353129}
+.pv-switch input:checked{background:var(--action)}
+.pv-switch input:checked:before{left:22px}
+.pv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;margin:10px 0 24px}
+.pv-fields label{display:grid;gap:6px;min-width:0;font-size:13px;font-weight:610}
+.pv-fields :is(input,select){width:100%;min-width:0;min-height:42px;padding:9px 10px;border:1px solid #bdcfc9;border-radius:8px;background:#fff;font-weight:450}
+.pv-site{border:1px solid var(--stroke);background:#f6f9f8;border-radius:12px;padding:15px;margin:12px 0}
+.pv-site .pv-fields{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);margin:0 0 10px}
+.pv-site-tools{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.pv-site-tools button{padding:7px 0;background:transparent;border:none;font-size:13px}
+.pv-site-tools button+button{color:#a23429}
+.pv-location,.pv-camera,.pv-proof,.pv-disclosure{display:flex;align-items:center;gap:16px}
+.pv-location{background:#edf8f3;border:1px solid #d2ebe1;padding:15px;border-radius:12px;justify-content:space-between}
+.pv-location.is-warning{background:#fff6e8;border-color:#f0dcba}
+.pv-location button{height:40px;width:40px;flex:none}
+.pv-location p{margin:4px 0 0}
+.pv-location+.pv-camera{margin-top:18px}
+.pv-frame{position:relative;background:#173330;color:#fff;border-radius:14px;overflow:hidden;width:50%;aspect-ratio:1;flex:none}
+.pv-frame :is(video,img){display:block;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.pv-frame span{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:8px}
+.pv-camera .btn{margin-top:10px}
+.pv-modal .pv-disclosure{align-items:start;gap:8px;margin:18px 0 0;font-size:13px}
+.pv-disclosure svg{margin-top:2px}
+.pv-proof{padding:14px 0;border-top:1px solid var(--stroke);overflow-wrap:anywhere}
+.pv-proof img{width:40%;border-radius:12px}
+.pv-proof:last-child{padding-bottom:0}
+@media(max-width:540px){
+ .pv-modal .modal-header,.pv-modal .modal-body,.pv-modal .modal-footer{padding:16px}
+ .pv-modal .modal-dialog{margin:10px auto;max-width:calc(100% - 20px)}
+ .pv-modal .pv-fields{grid-template-columns:1fr 1fr;gap:10px}
+ .pv-fields:not(.pv-site .pv-fields) label:first-child{grid-column:1/-1}
+ .pv-camera,.pv-proof{flex-direction:column;gap:12px;text-align:center}
+ .pv-camera h3,.pv-proof h3{justify-content:center}
+ .pv-frame,.pv-proof img{width:min(100%,220px)}
+ .pv-switch{gap:10px}
+ .pv-modal .pv-fields input,.pv-modal .pv-fields select{font-size:16px!important}
+ .pv-settings{width:100%}
+}

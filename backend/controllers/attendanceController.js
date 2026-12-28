@@ -11,7 +11,8 @@ const User = require('../models/User');
 const mongoose = require('mongoose');
 const {breakDuration,netHours}=require('../utils/workTime');
 const { syncPunchBreaks } = require('../utils/breaks');
-const { requireOpenPeriod, lockSchedule } = require('../utils/attendancePolicy');
+const verification = require('./punchVerification');
+const { requireOpenPeriod, lockSchedule, checkWorkingDay, fullAbsence, approvedLeave } = require('../utils/attendancePolicy');
 
 // ---------- utilities ----------
 const normalizeDate = dayStart;
@@ -87,10 +88,12 @@ const punchIn = async (req, res) => {
     const att = await Attendance.findOne({ tenantId, employeeId, date }).session(session);
     if (att?.clockIn || await openPunch(tenantId, employeeId, now, session)) fail(409, 'You already have a punch-in');
     if (att?.status === 'On-Leave') fail(409, 'An approved absence covers today');
+    const proof = await verification.verify(req,'punch-in',date,now);
     const shift = await getEmployeeShift(tenantId, employeeId, date);
     const row = att || new Attendance({ tenantId, employeeId, date });
     Object.assign(row, computeStatusFromShift(shift, now, null), { clockIn: now, clockOut: null,
-      method: req.body?.method || 'web', location: req.body?.location || '', notes: '', breaks:[], breakMinutes:0 });
+      method: 'web', location: '', notes: '', breaks:[], breakMinutes:0 });
+    await verification.store(row,proof);
     return row.save({ session });
   });
   res.json(record);
@@ -105,11 +108,13 @@ const punchOut = async (req, res) => {
     const att = await openPunch(tenantId, employeeId, now, session);
     if (!att) fail(409, 'No open punch within the past 24 hours. Use attendance regularisation for a missed punch.');
     await requireOpenPeriod(tenantId, att.date, att.date, session);
+    const proof = await verification.verify(req,'punch-out',att.date,now);
     const shift = await getEmployeeShift(tenantId, employeeId, att.date);
     for(const b of att.breaks||[])if(!b.end)b.end=now;
     const minutes=breakDuration(att.breaks,att.clockIn,now);
     Object.assign(att, computeStatusFromShift(shift, att.clockIn, now,minutes), { clockOut: now,breakMinutes:minutes,
-      location: att.location || req.body?.location || '', hoursWorked: netHours(att.clockIn,now,att.breaks) });
+      hoursWorked: netHours(att.clockIn,now,att.breaks) });
+    await verification.store(att,proof);
     await att.save({ session });
     await syncPunchBreaks(att, session);
     return att;
@@ -147,6 +152,7 @@ const adminUpsert = async (req, res) => {
   const record = await mongoose.connection.transaction(async session => {
     await lockSchedule(tenantId, employeeId, session);
     await requireOpenPeriod(tenantId, day, day, session);
+    if (clockIn || status !== 'On-Leave') await checkWorkingDay(tenantId,employeeId,day);
     const shift = await getEmployeeShift(tenantId, employeeId, day);
     const existing=await Attendance.findOne({tenantId,employeeId,date:day}).session(session);
     const breaks=clockIn?(existing?.breaks||[]).map(b=>({start:b.start,end:b.end||clockOut||null,kind:b.kind})):[];
@@ -210,7 +216,7 @@ async function personalCalendar(req, res) {
     includeLeave ? Holiday.find({ tenantId, date:{...date,$lte:new Date(+end+86400000-1)},
       location:{ $in:['',null,location] } }).sort({ date:1 }).lean() : [],
     includeLeave ? Leave.find({ tenantId, employeeId, status:'Manager_Approved',
-      startDate:{ $lte:end }, endDate:{ $gte:start } })
+      startDate:{ $lt:new Date(+end+86400000) }, endDate:{ $gte:start } })
       .select('startDate endDate leaveType status isHalfDay halfDaySession reason').sort({ startDate:1 }).lean() : [],
   ]);
   if (!profile) fail(404, 'Employee profile not linked');
@@ -224,7 +230,10 @@ async function todayRecord(tenantId, employeeId) {
     openPunch(tenantId, employeeId, now).lean(),
     Attendance.findOne({tenantId, employeeId, date:dayStart(now)}).lean()
   ]);
-  return open || today || null;
+  if (open || today?.clockIn || !employeeId) return open || today || null;
+  if (fullAbsence(await approvedLeave(tenantId,employeeId,dayStart(now))))
+    return { ...today, status:'On-Leave', date:dayStart(now) };
+  return today || null;
 }
 
 const meToday = async (req, res) => {
@@ -251,13 +260,7 @@ const markDaily = async (forDate = new Date()) => {
     if (await Holiday.exists({ tenantId: e.tenantId, date: day, isOptional: { $ne: true },
       location: { $in: ['', null, e.location] } })) continue;
     // check approved leave that covers this date
-    const onLeave = await Leave.findOne({
-      tenantId: e.tenantId,
-      employeeId: e._id,
-      status: 'Manager_Approved',
-      startDate: { $lte: day },
-      endDate: { $gte: day },
-    }).lean();
+    const onLeave = await approvedLeave(e.tenantId,e._id,day);
 
     const filter = { tenantId: e.tenantId, employeeId: e._id, date: day };
     const leaveStatus = ['wfh','on-duty'].includes(onLeave?.leaveType) ? 'Present' : onLeave?.isHalfDay ? 'Half-Day' : 'On-Leave';

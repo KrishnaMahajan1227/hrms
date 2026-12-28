@@ -134,3 +134,28 @@
   .attn-pro .attn-title { font-size: 20px; }
   .attn-pro .attn-container { padding: 16px; }
 }
+
+/* Keep the workday controls together and align actions across cards. */
+body .app-shell__content .attn-pro .attn-container{padding:0;background:transparent}
+body .attn-pro .attn-header{flex-wrap:wrap;align-items:center;gap:12px;padding:0 0 4px;background:none;border:none;box-shadow:none}
+.attn-header>div:first-child{margin-right:auto}
+body .attn-pro .attendance-actions{display:grid;grid-template-columns:minmax(260px,1.45fr) repeat(3,minmax(0,1fr));margin:0;gap:15px}
+body .attn-pro .attendance-actions>div{padding:0;width:auto;margin:0;min-width:0}
+body .attn-pro .attendance-actions .card-body{padding:18px;display:flex;flex-direction:column;align-items:stretch}
+.attendance-actions .card-body>:last-child{margin-top:auto!important;padding-top:15px}
+.attendance-actions .pv-punch-row{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.attendance-actions .pv-punch-row button{margin:0!important;min-height:37px}
+body .attn-pro .attendance-actions h6{font-size:16px;font-weight:660}
+.attn-pro .attn-table th,.attn-pro .attn-table td{white-space:nowrap;vertical-align:middle}
+.attn-pro .table-wrap{min-width:0;overflow-x:auto}
+@media(max-width:1220px){body .attn-pro .attendance-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){body .attn-pro .attn-header{align-items:stretch}.attn-header>div:first-child{margin:0}}
+@media(max-width:570px){
+ body .attn-pro .attendance-actions{gap:10px}
+ body .attn-pro .attendance-actions>div:first-child{grid-column:1/-1}
+ body .attn-pro .attendance-actions>div:nth-child(2){grid-column:1/-1}
+ body .attn-pro .attendance-actions .card-body{padding:15px}
+ .attendance-actions .pv-punch-row button{min-height:43px;flex-grow:1}
+ .attendance-actions .card-body>:last-child .btn{width:100%}
+ .attendance-actions .pv-punch-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+}
