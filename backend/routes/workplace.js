@@ -48,7 +48,7 @@ router.get('/overview', async (req, res) => {
     reviewer ? Leave.countDocuments({ tenantId, status:{ $in:['Pending','HR_Approved'] }, $and:approval }) : 0,
     employeeId ? Sheet.exists({ tenantId, employeeId, weekStart: monday, entries: { $elemMatch: { day: todayDay, isBreak: { $ne: true } } } }) : null,
     pendingServiceActions(req.user),
-    employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status dueDate').sort({dueDate:1}).limit(5).lean():[],
+    employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status').sort({createdAt:1}).limit(5).lean():[],
     reviewer ? Sheet.countDocuments({tenantId,status:'Pending',totalHours:{$gt:0},$and:approval}) : 0,
   ]);
   res.json({ updates, requests, sheets:sheets+weeks, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), todayLogged: Boolean(mine) });
@@ -74,14 +74,14 @@ router.get('/notifications',async(req,res)=>{
  const taskFilter={tenantId:u.tenantId,assigneeId:u.employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}};
  const monday=dayStart(now);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
  const [tasks,sheet,punch,leaveNotes,review,unread]=await Promise.all([
-  u.employeeId?require('../models/ProjectTask').find(taskFilter).select('title projectId dueDate').populate('projectId','name archived').sort({dueDate:1}).limit(100).lean():[],
+  u.employeeId?require('../models/ProjectTask').find(taskFilter).select('title projectId').populate('projectId','name archived dueDate').sort({createdAt:1}).limit(100).lean():[],
   u.employeeId?require('../models/Timesheet').exists({tenantId:u.tenantId,employeeId:u.employeeId,weekStart:monday,entries:{$elemMatch:{day:(new Date(require('../utils/timesheetDay').today()+'T12:00:00').getDay()+6)%7,isBreak:{$ne:true}}}}):null,
   u.employeeId?Attendance.findOne({tenantId:u.tenantId,employeeId:u.employeeId,clockOut:null,clockIn:{$exists:true,$ne:null,$gte:new Date(+now-86400000)}}).select('_id').lean():null,
   require('../models/Notification').find({tenantId:u.tenantId,userId:u._id,read:false}).select('message type relatedId').sort({createdAt:-1}).limit(30).lean(),
   u.role==='Employee'?0:require('../utils/approvers').approvalScope(u).then(scope=>require('../models/TimesheetUnlock').countDocuments({tenantId:u.tenantId,status:'Pending',$and:scope})),
   Bulletin.find({...notices.activeFor(u,now),readBy:{$ne:u._id}}).select('title body kind').sort({publishAt:-1}).limit(100).lean()
  ]);
- const items=tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({id:'task-'+t._id,title:t.title,detail:t.projectId.name+' · '+(t.dueDate<start?'Overdue':t.dueDate<=end?'Due soon':'Assigned work')+' · '+(t.dueDate?.toISOString().slice(0,10)||'No deadline'),to:'/projects?project='+t.projectId._id+'&task='+t._id,urgent:t.dueDate<start}));
+ const items=tasks.filter(t=>t.projectId&&!t.projectId.archived).map(t=>({id:'task-'+t._id,title:t.title,detail:t.projectId.name+' · '+(t.projectId.dueDate<start?'Project overdue':t.projectId.dueDate<=end?'Project due soon':'Assigned work')+' · '+(t.projectId.dueDate?.toISOString().slice(0,10)||'No deadline'),to:'/projects?project='+t.projectId._id+'&task='+t._id,urgent:t.projectId.dueDate<start}));
  if(u.employeeId&&!sheet)items.push({id:'week',title:'Today’s timesheet',detail:'Not filled yet. It closes at midnight.',to:'/timesheets?view=mine'});
  // Past days are reminded here, once a day, instead of on the timesheet screen.
  if(u.employeeId&&u.modules.includes('Timesheets')){

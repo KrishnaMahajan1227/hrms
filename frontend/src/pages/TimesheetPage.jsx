@@ -199,14 +199,15 @@ function Workspace() {
     if (mine && !user.employeeId) return;
     const get = (path, query) => axios.get(path, { params: query, signal, fresh: true }).then((r) => r.data);
     const weekStart = move(date, -dayIndex(date));
-    const [sheets, access, tasks, requests] = await Promise.all([
+    const [sheets, access, tasks, requests, assigned] = await Promise.all([
       get(url, { weekStart, employeeId: mine ? user.employeeId : undefined }),
       get(url + '/open', mine ? { date } : undefined),
       mine ? get(apiBase + '/api/projects/my-tasks') : [],
       canReview ? get(url + '/requests') : [],
+      mine ? [] : get(url + '/assigned'),
     ]);
     if (signal?.aborted) return;
-    setData({ date, mine, sheets, access, tasks, requests });
+    setData({ date, mine, sheets, access, tasks, requests, assigned });
     // Start the next entry where the last one ended, unless something is already typed.
     const start = mine ? nextStart(dayRows(sheets[0], date), access.punch) : '';
     setForm((f) => (f.start || f.task ? f : blank(start)));
@@ -231,8 +232,11 @@ function Workspace() {
   const open = ready && !weeklyLock && (date === today || unlocked);
   const go = (value) => { if (value && value <= today) { setDate(value); setNotice(''); } };
   const set = (values) => { setForm((f) => ({ ...f, ...values })); setNotice(''); };
-  const tasks = (data?.tasks || []).filter((t) => t.status !== 'Completed' &&
-    (!(t.historyOnly || t.plannedDates?.length) || (date >= t.startDate.slice(0, 10) && date <= t.dueDate.slice(0, 10))));
+  // Every assigned task can be picked. A finished one stays for the days up to when it was finished.
+  const tasks = (data?.tasks || []).filter((t) => t.status !== 'Completed' || iso(new Date(t.updatedAt)) >= date);
+  const assigned = (data?.tasks || []).filter((t) => t.status !== 'Completed');
+  // Hours of each task in the week on screen.
+  const weekHours = (sheet, taskId) => total((sheet?.entries || []).filter((e) => e.taskId === taskId));
 
   const names = tasks.map((t) => t.project);
   const fallback = [rows.at(-1)?.project, stored].find((p) => names.includes(p)) || names[0] || '';
@@ -276,6 +280,14 @@ function Workspace() {
     setForm({ ...blank(), ...r, start: r.start || '', end: r.end || '', taskId: r.taskId || '', project: isBreak(r) ? null : r.project || '', notes: r.notes || '', isBreak: isBreak(r), other: !r.taskId && !isBreak(r) });
     setRound((n) => n + 1);
   };
+  function pick(t) {
+    set({ project: t.project, taskId: t._id, task: t.title, other: false, isBreak: false });
+    document.querySelector('.td-input')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function finish(t) {
+    if (window.confirm('Mark "' + t.title + '" as completed?'))
+      run(() => axios.patch(apiBase + '/api/projects/tasks/' + t._id + '/status', { status: 'Completed' }), 'Task completed. Project progress updated.');
+  }
   async function remove(r) {
     if (!window.confirm('Delete this time entry?')) return;
     const next = rows.filter((x) => x !== r);
@@ -296,7 +308,21 @@ function Workspace() {
 
   if (mine && !user.employeeId)
     return <section className="ts-pro"><h1>My timesheet</h1>{canReview ? <StaffProfile /> : <p>Ask HR to link your employee profile.</p>}</section>;
-  const team = ready && !mine ? data.sheets.map((s) => ({ id: s._id, name: s.employeeId?.name || 'Employee', rows: dayRows(s, date) })).filter((s) => s.rows.length) : [];
+  // Everyone who logged time on this day or has an open task.
+  const people = new Map();
+  if (ready && !mine) {
+    for (const t of data.assigned) {
+      if (!people.has(t.employeeId)) people.set(t.employeeId, { id: t.employeeId, name: t.name, rows: [], tasks: [] });
+      people.get(t.employeeId).tasks.push(t);
+    }
+    for (const s of data.sheets) {
+      const id = s.employeeId?._id || s._id;
+      const person = people.get(id) || { id, name: s.employeeId?.name || 'Employee', tasks: [] };
+      Object.assign(person, { sheet: s, rows: dayRows(s, date) });
+      if (person.rows.length || person.tasks.length) people.set(id, person);
+    }
+  }
+  const team = [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <section className="ts-pro td">
@@ -364,6 +390,22 @@ function Workspace() {
             {open && !editing && inputRow}
             {!open && !rows.length && <p className="td-empty">No time was logged on this day.</p>}
           </div>
+          <div className="td-card">
+            <header><h2>My assigned tasks ({assigned.length})</h2></header>
+            {!assigned.length && <p className="td-empty">No open tasks are assigned to you.</p>}
+            <ul className="td-list">
+              {assigned.map((t) => (
+                <li key={t._id} className="td-task">
+                  <div className="td-what"><b>{t.title}</b><small>{t.project} · {t.status} · {t.progress}% done</small></div>
+                  <small>This week <b>{duration(weekHours(week, t._id))}</b> · Total {duration(t.actualHours)}{t.estimatedHours > 0 && ' of ' + duration(t.estimatedHours)}</small>
+                  <div className="td-acts">
+                    {open && !editing && <button type="button" disabled={busy} onClick={() => pick(t)}>Add time</button>}
+                    <button type="button" disabled={busy} onClick={() => finish(t)}>Mark done</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
           {data.access.requests.length > 0 && (
             <details className="td-card">
               <summary>My regularisation requests ({data.access.requests.length})</summary>
@@ -387,11 +429,24 @@ function Workspace() {
               <button disabled={busy} onClick={() => decide(r._id, 'Rejected')}>Reject</button>
             </div>
           ))}
-          {!team.length && <p className="td-card td-empty">No time logged by your team on this day.</p>}
+          {!team.length && <p className="td-card td-empty">No time logged and no open tasks in your team.</p>}
           {team.map((person) => (
             <div className="td-card" key={person.id}>
               <header className="td-person"><h2>{person.name}</h2><strong>{duration(sum(person.rows))} <small>{billed(person.rows)}</small></strong></header>
-              <Entries rows={person.rows} />
+              {person.rows.length ? <Entries rows={person.rows} /> : <p className="td-empty">No time logged on this day.</p>}
+              {person.tasks.length > 0 && (
+                <details>
+                  <summary>Assigned tasks ({person.tasks.length})</summary>
+                  <ul className="td-list">
+                    {person.tasks.map((t) => (
+                      <li key={t._id} className="td-task">
+                        <div className="td-what"><b>{t.title}</b><small>{t.project} · {t.status}</small></div>
+                        <small>This week <b>{duration(weekHours(person.sheet, t._id))}</b></small>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </div>
           ))}
         </>

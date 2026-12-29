@@ -69,12 +69,11 @@ function Workspace() {
     const { data: d } = await axios.get(api, { signal });
     if (signal?.aborted) return;
     setData(d);
-    const currentDate = today();
-    const currentPlans = new Set(d.tasks.filter(t=>t.plannedDates?.includes(currentDate) && t.status!=="Completed" && !t.archived).map(t=>t.projectId));
+    const openWork = new Set(d.tasks.filter(t=>t.status!=="Completed" && !t.archived).map(t=>t.projectId));
     setActive((a) =>
       d.projects.some((p) => p._id === a)
         ? a
-        : d.projects.find((p) => !p.archived && currentPlans.has(p._id))?._id ||
+        : d.projects.find((p) => !p.archived && openWork.has(p._id))?._id ||
           d.projects.find((p) => !p.archived)?._id || d.projects[0]?._id || "",
     );
     setLoaded(true);
@@ -141,7 +140,7 @@ function Workspace() {
   const myWork = data.tasks.filter(
     (t) =>
       id(t.assigneeId) === user.employeeId &&
-      !t.historyOnly && t.status !== "Completed" &&
+      t.status !== "Completed" &&
       !t.archived &&
       data.projects.some((p) => p._id === t.projectId && !p.archived),
   );
@@ -160,7 +159,9 @@ function Workspace() {
   );
   const canManage = Boolean(project?.canManage && !project.archived);
   const canChange = (t) => canManage || id(t.assigneeId) === user.employeeId;
-  const overdue = (t) => !t.historyOnly && t.status !== "Completed" && date(t.dueDate) < today();
+  // Only a project has a timeline; its tasks do not.
+  const daysLeft = project ? Math.round((Date.parse(date(project.dueDate)) - Date.parse(today())) / 86400000) : 0;
+  const late = daysLeft < 0 && project?.progress < 100;
   const update = (key, value) =>
     setForm((f) => ({ ...f, values: { ...f.values, [key]: value } }));
   async function act(fn, msg) {
@@ -187,8 +188,6 @@ function Workspace() {
         ? {
             ...t,
             assigneeId: id(t.assigneeId),
-            startDate: date(t.startDate),
-            dueDate: date(t.dueDate),
             parentId: id(t.parentId),
           }
         : {
@@ -196,8 +195,6 @@ function Workspace() {
             description: "",
             assigneeId: "",
             priority: "Medium",
-            startDate: date(project.startDate),
-            dueDate: date(project.dueDate),
             estimatedHours: 0,
             parentId,
           },
@@ -225,7 +222,6 @@ function Workspace() {
             ownerUserId: values.ownerUserId,
             client: values.client,
             status: values.status,
-            shiftTasks: !!values.shiftTasks,
             memberIds: values.memberIds,
             archived: !!values.archived,
           }
@@ -234,8 +230,6 @@ function Workspace() {
             description: values.description,
             assigneeId: values.assigneeId,
             priority: values.priority,
-            startDate: values.startDate,
-            dueDate: values.dueDate,
             estimatedHours: values.estimatedHours,
             parentId: values.parentId,
           };
@@ -248,13 +242,12 @@ function Workspace() {
       setForm(null);
     }
   }
-  async function status(t, next, progress) {
+  async function status(t, next) {
     if (!canChange(t) || project.archived) return;
     await act(
       () =>
         axios.patch(api + "/tasks/" + t._id + "/status", {
           status: next,
-          progress,
         }),
       "Task updated",
     );
@@ -278,7 +271,9 @@ function Workspace() {
   const stats = [
     ["Tasks", allTasks.length],
     ["Completed", allTasks.filter((t) => t.status === "Completed").length],
-    ["Overdue", allTasks.filter(overdue).length],
+    project?.status === "Completed" || project?.progress === 100
+      ? ["Deadline", date(project?.dueDate)]
+      : [late ? "Days overdue" : "Days left", Math.abs(daysLeft)],
     [
       "Logged hours",
       allTasks.reduce((s, t) => s + t.actualHours, 0).toFixed(1),
@@ -346,7 +341,7 @@ function Workspace() {
                   <button className="pm-link" onClick={() => { setActive(t.projectId); setDetail(t._id); }}>{t.title}</button>
                   <small>{data.projects.find((p) => p._id === t.projectId)?.name}</small>
                 </div>
-                <span className={overdue(t) ? "pm-chip pm-late" : "pm-chip"}>Due {date(t.dueDate)}</span>
+                <span className="pm-chip">{t.progress}% done</span>
                 <select aria-label={"Status of " + t.title} data-v={t.status} value={t.status} disabled={busy}
                   onChange={(e) => act(() => axios.patch(api + "/tasks/" + t._id + "/status", { status: e.target.value }), "Task updated")}>
                   {states.map((s) => <option key={s}>{s}</option>)}
@@ -408,7 +403,7 @@ function Workspace() {
                   <div className="pm-chips">
                     <span className="pm-chip" data-v={project.status || "Active"}>{project.status || "Active"}</span>
                     <span className="pm-chip" data-v={project.priority}>{project.priority} priority</span>
-                    <span className="pm-chip">Due {date(project.dueDate)}</span>
+                    <span className={late ? "pm-chip pm-late" : "pm-chip"}>{date(project.startDate)} to {date(project.dueDate)}</span>
                     {project.client && <span className="pm-chip">{project.client}</span>}
                   </div>
                   {project.description && <p>{project.description}</p>}
@@ -531,9 +526,7 @@ function Workspace() {
                             <small>{t.assigneeId?.name || "Unassigned"}</small>
                             <progress max="100" value={t.progress} />
                             <div className="pm-task-meta">
-                              <span className={overdue(t) ? "pm-overdue" : ""}>
-                                {date(t.dueDate)}
-                              </span>
+                              <span>{t.progress}%</span>
                               <span>
                                 {t.actualHours.toFixed(1)}/{t.estimatedHours}h
                               </span>
@@ -552,7 +545,6 @@ function Workspace() {
                       <tr>
                         <th>Task</th>
                         <th>Assigned to</th>
-                        <th>Due</th>
                         <th>Status</th>
                         <th>Progress</th>
                         <th>Hours</th>
@@ -571,9 +563,6 @@ function Workspace() {
                             {t.selfAdded && <span className="pm-chip">Self-added</span>}
                           </td>
                           <td data-label="Assigned to">{t.assigneeId?.name || "Unassigned"}</td>
-                          <td data-label="Due" className={overdue(t) ? "pm-overdue" : ""}>
-                            {date(t.dueDate)}
-                          </td>
                           <td data-label="Status">
                             {canChange(t) && !project.archived ? (
                               <select aria-label={"Status of " + t.title} data-v={t.status} value={t.status} disabled={busy}
@@ -598,7 +587,8 @@ function Workspace() {
                 </div>
               )}
               {view === "timeline" && (
-                <ProjectTimeline project={project} tasks={tasks} today={today()} onOpen={setDetail} />
+                <ProjectTimeline projects={data.projects.filter((p) => !p.archived)} activeId={project._id} today={today()}
+                  onOpen={(next) => { setActive(next); setDetail(""); }} />
               )}
               {view === "billing" && project.canManage && <BillingPanel key={project._id} projectId={project._id} />}
               {view === "workload" && (
@@ -733,24 +723,28 @@ function Workspace() {
                 />,
               )}
               <div className="pm-form-grid">
-                {field(
-                  "Start date",
-                  <input
-                    type="date"
-                    required
-                    value={form.values.startDate}
-                    onChange={(e) => update("startDate", e.target.value)}
-                  />,
-                )}
-                {field(
-                  "Deadline",
-                  <input
-                    type="date"
-                    required
-                    min={form.values.startDate}
-                    value={form.values.dueDate}
-                    onChange={(e) => update("dueDate", e.target.value)}
-                  />,
+                {form.kind === "project" && (
+                  <>
+                    {field(
+                      "Start date",
+                      <input
+                        type="date"
+                        required
+                        value={form.values.startDate}
+                        onChange={(e) => update("startDate", e.target.value)}
+                      />,
+                    )}
+                    {field(
+                      "Deadline",
+                      <input
+                        type="date"
+                        required
+                        min={form.values.startDate}
+                        value={form.values.dueDate}
+                        onChange={(e) => update("dueDate", e.target.value)}
+                      />,
+                    )}
+                  </>
                 )}
                 {field(
                   "Priority",
@@ -881,16 +875,6 @@ function Workspace() {
                     <label>
                       <input
                         type="checkbox"
-                        checked={!!form.values.shiftTasks}
-                        onChange={(e) => update("shiftTasks", e.target.checked)}
-                      />{" "}
-                      Move open task dates with the new project dates
-                    </label>
-                  )}
-                  {form.id && (
-                    <label>
-                      <input
-                        type="checkbox"
                         checked={!!form.values.archived}
                         onChange={(e) => update("archived", e.target.checked)}
                       />{" "}
@@ -930,48 +914,24 @@ function Workspace() {
               <p className="pm-task-description">{selected.description}</p>
               <div className="pm-task-meta">
                 <span>{selected.assigneeId?.name}</span>
-                <span>Due {date(selected.dueDate)}</span>
+                <span>{selected.progress}% done</span>
                 <span>
                   {selected.actualHours.toFixed(1)} / {selected.estimatedHours}h
                   · {selected.approvedHours.toFixed(1)}h approved
                 </span>
               </div>
               {canChange(selected) && !project.archived && (
-                <form
-                  className="pm-inline"
-                  key={selected._id + selected.updatedAt}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    status(
-                      selected,
-                      f.get("status"),
-                      Number(f.get("progress")),
-                    );
-                  }}
-                >
+                <div className="pm-inline">
                   {field(
                     "Status",
-                    <select name="status" defaultValue={selected.status}>
+                    <select value={selected.status} disabled={busy} onChange={(e) => status(selected, e.target.value)}>
                       {states.map((s) => (
                         <option key={s}>{s}</option>
                       ))}
                     </select>,
                   )}
-                  {field(
-                    "Progress %",
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      name="progress"
-                      defaultValue={selected.progress}
-                    />,
-                  )}
-                  <button disabled={busy} className="pm-primary">
-                    Update
-                  </button>
-                </form>
+                  <small>Progress updates by itself from timesheet hours and status.</small>
+                </div>
               )}
               {canManage && (
                 <div className="pm-actions">

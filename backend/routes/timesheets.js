@@ -11,6 +11,7 @@ router.post('/bulk-reject', reviewers, weeks.decide);
 router.post('/:id/submit', everyone, weeks.submit);
 router.get('/', everyone, c.validateList, c.listTimesheets);
 router.put('/day', everyone, c.saveDay);
+router.get('/assigned', reviewers, c.assignedTasks);
 router.get('/open', everyone, c.openDays);
 router.post('/requests', everyone, c.requestChange);
 router.get('/requests', reviewers, c.listRequests);

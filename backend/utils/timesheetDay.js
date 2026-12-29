@@ -3,6 +3,7 @@ const Unlock = require('../models/TimesheetUnlock');
 const { weekOf, validateEntries, isBreakRow } = require('./projectRules');
 const { netDay, overlaps, dropStaleBilling } = require('./breaks');
 const { fail } = require('./workforce');
+const { startWorkedTasks } = require('./progress');
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata' });
 
@@ -48,6 +49,7 @@ async function changeDay(u, date, session, change) {
   if (!sheet) sheet = new Sheet({ tenantId: u.tenantId, employeeId: u.employeeId, weekStart });
   Object.assign(sheet, { entries, totalHours: validateEntries(entries), status: 'Draft', approverId: null, rejectReason: '' });
   await sheet.save({ session });
+  await startWorkedTasks(u.tenantId, u.employeeId, entries.filter(e => e.day === day && e.taskId && e.hours > 0).map(e => e.taskId), session);
   return sheet;
 }
 module.exports = { today, requireOpenDay, span, changeDay };

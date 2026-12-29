@@ -527,3 +527,6 @@ body .td .td-sheet{padding:20px}
  body .td .td-input .tm-list button{font-size:12px;flex-wrap:wrap;gap:4px}
  .td-nav .td-regular{flex:1 1 auto}
 }
+.td .td-list li.td-task{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.td .td-task .td-what{flex:1 1 220px}
+.td .td-task .td-acts{display:flex;gap:8px}

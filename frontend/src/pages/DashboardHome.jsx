@@ -202,7 +202,6 @@ export default function DashboardHome() {
                       {t.projectId.name} · {t.status}
                     </small>
                   </div>
-                  <small>Due {t.dueDate?.slice(0, 10)}</small>
                   <ChevronRight />
                 </Link>
               ))

@@ -148,7 +148,7 @@ test('Megvica preview, ownership and atomic setup', {skip:!process.env.TEST_MONG
       assert.ok(d.tasks.every(task=>task.assigneeId._id===staff[key].id));
       assert.ok(d.tasks.filter(task=>!task.historyOnly).every(task=>task.estimatedHours===40&&task.actualHours===0));
       assert.equal(d.canImportMegvica,false);
-      assert.equal((await call(key,'/projects/my-tasks')).flatMap(t=>t.plannedDates||[]).length,20);
+      assert.equal((await call(key,'/projects/my-tasks')).length,d.tasks.length);
       assert.equal((await call(key,'/workplace/notifications')).filter(i=>i.title===d.tasks.find(t=>t.historyOnly).title).length,0);
     }
     assert.equal((await call('krishna','/timesheets?weekStart=2026-12-21')).length,7);

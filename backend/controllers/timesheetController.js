@@ -40,7 +40,7 @@ const saveDay = async (req, res) => {
   const ids = [...new Set(entries.map(e => e.taskId).filter(Boolean))];
   if (ids.some(id => !mongoose.isValidObjectId(id))) fail(400, 'Invalid task');
   const tasks = await Task.find({ _id: { $in: ids }, tenantId: u.tenantId, assigneeId: u.employeeId, archived: false })
-    .select('title projectId startDate dueDate historyOnly plannedDates')
+    .select('title projectId')
     .populate({ path: 'projectId', select: 'name archived', match: { tenantId: u.tenantId } }).lean();
   try {
     const sheet = await mongoose.connection.transaction(async session => {
@@ -59,8 +59,6 @@ const saveDay = async (req, res) => {
           }
           if (row.taskId) {
             const task = tasks.find(t => same(t._id, row.taskId));
-            const dated = task && (task.historyOnly || task.plannedDates?.length);
-            if (dated && !old && (date < task.startDate.toISOString().slice(0, 10) || date > task.dueDate.toISOString().slice(0, 10))) fail(400, 'Choose a task scheduled for this work date.');
             if (task?.projectId && !task.projectId.archived) work = { taskId: task._id, projectId: task.projectId._id, project: task.projectId.name, task: task.title };
             else if (old) work = { taskId: old.taskId, projectId: old.projectId, project: old.project, task: old.task };
             else fail(403, 'Choose a task assigned to you');
@@ -172,6 +170,18 @@ const decideRequest = async (req, res) => {
   res.json(row);
 };
 
+// ---------- Open tasks of the people a reviewer can see ----------
+const assignedTasks = async (req, res) => {
+  const u = req.user;
+  const tasks = await Task.find({ $and: [{ tenantId: u.tenantId, archived: false, status: { $ne: 'Completed' } },
+    u.role === 'Manager' ? { assigneeId: (await managerScope(u, true)).employeeId } : {}] })
+    .select('title status projectId assigneeId')
+    .populate({ path: 'projectId', select: 'name archived', match: { tenantId: u.tenantId } })
+    .populate({ path: 'assigneeId', select: 'name', match: { tenantId: u.tenantId } }).sort({ createdAt: 1 }).lean();
+  res.json(tasks.filter(t => t.assigneeId && t.projectId && !t.projectId.archived)
+    .map(t => ({ _id: t._id, title: t.title, status: t.status, project: t.projectId.name, employeeId: t.assigneeId._id, name: t.assigneeId.name })));
+};
+
 // ---------- List Validator ----------
 const validateList = [
   query('employeeId').optional().isMongoId(),
@@ -243,4 +253,4 @@ const listAnalytics = async (req, res) => {
   }
 };
 
-module.exports = { validateList, listTimesheets, listAnalytics, saveDay, openDays, requestChange, listRequests, decideRequest, pendingDays };
+module.exports = { validateList, listTimesheets, listAnalytics, saveDay, openDays, requestChange, listRequests, decideRequest, pendingDays, assignedTasks };

@@ -1,7 +1,17 @@
+# Update tasks-without-timeline (29 Dec 2026)
+
+- **Timeline:** only a project has a start date and deadline. Tasks have none. The Timeline tab shows one bar per project. Old task dates stay in the database but are ignored.
+- **Timesheet:** "My assigned tasks" lists every open task of the person, with hours this week and in total, plus "Add time" and "Mark done". Any assigned task can be picked on any open day. Team view shows each person's assigned tasks.
+- **Task progress (automatic):** Completed = 100%. With estimated hours: logged hours ÷ estimate, at most 95% until completed. Without an estimate: 50% once work starts. In Review = at least 90%. Saving time on a "To Do" task moves it to "In Progress".
+- **Project progress (automatic):** average of its tasks, weighted by estimated hours when every task has an estimate.
+- **Project status:** becomes Completed when all its tasks are completed and returns to Active when a task is reopened or added. "On Hold" is never changed automatically.
+
+Deploy backend and frontend together. No database script is needed.
+
 # Update megvica-projects-3 (23 Dec 2026)
 
 - **Holidays:** no holiday is added automatically. Admin/HR open Holiday calendar → Indian calendar and mark each date Full, Optional or Not a holiday, per location. Official festival dates are included for 2026 and 2027; other years show fixed dates and Good Friday. Add later years in `backend/data/indiaHolidays.js`.
-- **Projects:** the owning manager can edit details, status, client, dates (optionally moving open tasks), team and project manager, and can use the Timeline view. A Manager with the "Delivery manager" access profile (set in Employees) manages every company project.
+- **Projects:** the owning manager can edit details, status, client, dates, team and project manager, and can use the Timeline view. A Manager with the "Delivery manager" access profile (set in Employees) manages every company project.
 
 ## Also in this release
 

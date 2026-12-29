@@ -6,7 +6,7 @@ const schema=new mongoose.Schema({
  status:{type:String,enum:['Planned','Active','On Hold','Completed'],default:'Active'},
  priority:{type:String,enum:['Low','Medium','High','Urgent'],default:'Medium'},
  startDate:{type:Date,required:true},dueDate:{type:Date,required:true},ownerUserId:{type:Id,ref:'User',required:true},
- memberIds:[{type:Id,ref:'Employee'}], archived:{type:Boolean,default:false},
+ memberIds:[{type:Id,ref:'Employee'}], archived:{type:Boolean,default:false},autoCompleted:Boolean,
 },{timestamps:true});
 schema.index({tenantId:1,ownerUserId:1});schema.index({tenantId:1,memberIds:1});
 module.exports=mongoose.model('Project',schema);

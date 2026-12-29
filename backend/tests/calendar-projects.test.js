@@ -78,16 +78,37 @@ test('holiday marking and manager project control', {skip:!process.env.TEST_MONG
   const p=await call('krishna','POST','/projects',project,201);
   const task=await call('krishna','POST','/projects/'+p._id+'/tasks',{title:'Build',assigneeId:staff.kartik.id,
     startDate:'2027-02-08',dueDate:'2027-02-12'},201);
-  const dates=async()=>{const x=await db.model('ProjectTask').findById(task._id).lean();
-    return [x.startDate,x.dueDate].map(d=>d.toISOString().slice(0,10));};
+  const read=async()=>{const d=await call('krishna','GET','/projects');
+    return {project:d.projects.find(x=>x._id===p._id),task:d.tasks.find(x=>x._id===task._id)};};
 
-  await t.test('manager moves the timeline and open tasks follow only when asked',async()=>{
-    const later={...project,startDate:'2027-02-08',dueDate:'2027-03-05'};
-    await call('krishna','PUT','/projects/'+p._id,{...project,startDate:'2027-02-10'},409);
-    assert.deepEqual(await dates(),['2027-02-08','2027-02-12']);
-    await call('krishna','PUT','/projects/'+p._id,{...later,shiftTasks:true});
-    assert.deepEqual(await dates(),['2027-02-15','2027-02-19']);
-    await call('krishna','PUT','/projects/'+p._id,{...later,status:'Completed'},409);
+  await t.test('only the project has a timeline; moving it needs no task dates',async()=>{
+    assert.equal((await db.model('ProjectTask').findById(task._id).lean()).startDate,undefined);
+    await call('krishna','PUT','/projects/'+p._id,{...project,startDate:'2027-02-08',dueDate:'2027-03-05'});
+    await call('krishna','PUT','/projects/'+p._id,{...project,startDate:'2027-02-08',dueDate:'2027-03-05',status:'Completed'},409);
+  });
+  await t.test('progress and status follow timesheet hours and task status',async()=>{
+    await call('krishna','PUT','/projects/tasks/'+task._id,{title:'Build',assigneeId:staff.kartik.id,estimatedHours:10});
+    const second=await call('krishna','POST','/projects/'+p._id+'/tasks',{title:'Test',assigneeId:staff.kartik.id,estimatedHours:30},201);
+    assert.equal((await read()).project.progress,0);
+    const today=require('../utils/timesheetDay').today();
+    await call('kartik','PUT','/timesheets/day',{date:today,entries:[{taskId:task._id,start:'10:00',end:'15:00'}]});
+    let now=await read();
+    assert.deepEqual([now.task.status,now.task.progress,now.project.progress],['In Progress',50,13]);
+    assert.equal((await call('kartik','GET','/projects/my-tasks')).length,2);
+    assert.equal((await call('krishna','GET','/timesheets/assigned')).filter(x=>x.employeeId===staff.kartik.id).length,2);
+    await call('kartik','GET','/timesheets/assigned',null,403);
+    await call('kartik','PATCH','/projects/tasks/'+task._id+'/status',{status:'Completed'});
+    assert.equal((await read()).project.progress,25);
+    await call('kartik','PATCH','/projects/tasks/'+second._id+'/status',{status:'Completed'});
+    now=await read();
+    assert.deepEqual([now.project.status,now.project.progress],['Completed',100]);
+    // A project finished automatically still takes new work and reopens.
+    const own=await call('kartik','POST','/projects/'+p._id+'/tasks',{title:'Fix'},201);
+    assert.equal((await read()).project.status,'Active');
+    await call('krishna','DELETE','/projects/tasks/'+own._id);
+    assert.equal((await read()).project.status,'Completed');
+    await call('kartik','PATCH','/projects/tasks/'+second._id+'/status',{status:'In Progress'});
+    assert.equal((await read()).project.status,'Active');
   });
   await t.test('delivery manager runs all projects; an owner can hand a project over',async()=>{
     const User=db.model('User');

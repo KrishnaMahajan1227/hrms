@@ -12,7 +12,7 @@ const localDay = () => new Date().toLocaleDateString("en-CA");
 
 // One window for both cases: pick an assigned task, or write your own.
 export function LogHours({ start, data, employeeId, close, done }) {
-  const projects = data.projects.filter((p) => !p.archived && p.status !== "Completed" &&
+  const projects = data.projects.filter((p) => !p.archived && (p.status !== "Completed" || p.autoCompleted) &&
     p.memberIds.some((m) => m?._id === employeeId));
   const tasks = data.tasks.filter((t) => !t.archived && (t.assigneeId?._id || t.assigneeId) === employeeId &&
     data.projects.some((p) => p._id === t.projectId && !p.archived));
@@ -28,7 +28,7 @@ export function LogHours({ start, data, employeeId, close, done }) {
   const [error, setError] = useState("");
   const [created, setCreated] = useState("");
   const isNew = taskId === "new";
-  // A project manager adding their own task needs assignee and dates; the server ignores them for members.
+  // A project manager adding their own task needs an assignee; the server ignores it for members.
   async function save(e) {
     e.preventDefault();
     setBusy(true);
@@ -36,9 +36,8 @@ export function LogHours({ start, data, employeeId, close, done }) {
     try {
       let target = created || taskId;
       if (target === "new") {
-        const p = projects.find((x) => x._id === projectId);
         const { data: task } = await axios.post(api + "/" + projectId + "/tasks", {
-          title, assigneeId: employeeId, startDate: p.startDate.slice(0, 10), dueDate: p.dueDate.slice(0, 10),
+          title, assigneeId: employeeId,
         });
         target = task._id;
         setCreated(target); // a retry must not create the task twice
