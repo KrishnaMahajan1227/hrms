@@ -63,6 +63,9 @@ const saveDay = async (req, res) => {
             else if (old) work = { taskId: old.taskId, projectId: old.projectId, project: old.project, task: old.task };
             else fail(403, 'Choose a task assigned to you');
           } else if (!work.task) fail(400, 'Write what you worked on');
+          // Every work entry needs notes. Older rows without notes may stay if left unchanged.
+          const unchanged = old && !old.notes && (old.start || '') === (row.start || '') && (old.end || '') === (row.end || '') && +old.hours === +time.hours;
+          if (!clean(row.notes) && !unchanged) fail(400, 'Write notes about the work you did');
           // changeDay removes the billing mark if the counted hours end up different.
           return { day, ...work, ...time, notes: clean(row.notes), billedHours: old?.billedHours };
         });
@@ -195,7 +198,7 @@ const listTimesheets = async (req, res) => {
 
   try {
     const query = { tenantId };
-    if (role === 'Employee') {
+    if (!['Admin', 'Manager'].includes(role)) {
       query.employeeId = userEmployeeId;
     } else if (employeeId) {
       query.employeeId = employeeId;

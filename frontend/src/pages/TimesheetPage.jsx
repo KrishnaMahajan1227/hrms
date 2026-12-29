@@ -8,6 +8,7 @@ import ProtectedRoute from '../components/ProtectedRoute';
 import ProjectDialog from '../components/ProjectDialog';
 import StaffProfile from '../components/StaffProfile';
 import { TimeBox } from '../components/TimeRange';
+import TimesheetReports from '../components/TimesheetReports';
 import useQuietRefresh from '../components/useQuietRefresh';
 import { duration, hoursBetween, timeLabel } from '../components/time';
 import '../styles/TimesheetPage.css';
@@ -51,6 +52,7 @@ function EntryRow({ form, set, tasks, fallback, busy, editing, cancel, submit })
   const hours = hoursBetween(form.start, form.end);
   const send = (e) => {
     e.preventDefault();
+    if (!form.isBreak && !form.notes.trim()) { e.currentTarget.querySelector('.td-note').setCustomValidity('Write what you did'); e.currentTarget.reportValidity(); return; }
     if (form.isBreak) {
       submit({ start: form.start, end: form.end, notes: form.notes, hours, isBreak: true, project: 'Break', taskId: '', task: form.task });
       return;
@@ -95,7 +97,7 @@ function EntryRow({ form, set, tasks, fallback, busy, editing, cancel, submit })
         <button className="td-primary" disabled={busy}>{editing ? 'Save' : 'Add'}</button>
         {editing && <button type="button" onClick={cancel}>Cancel</button>}
       </div>
-      <input className="td-note" aria-label="Notes" maxLength={2000} placeholder="Notes (optional)" value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
+      <input className="td-note" aria-label="Notes" maxLength={2000} placeholder="Notes (required): what did you do?" required={!form.isBreak} value={form.notes} onChange={(e) => { e.target.setCustomValidity(''); set({ notes: e.target.value }); }} />
     </form>
   );
 }
@@ -182,8 +184,9 @@ function RequestDialog({ date, initial, today, close, done }) {
 function Workspace() {
   const { user } = useContext(AuthContext);
   const [params, setParams] = useSearchParams();
-  const canReview = ['Admin', 'HR', 'Manager'].includes(user.role);
+  const canReview = ['Admin', 'Manager'].includes(user.role);
   const mine = !canReview || params.get('view') === 'mine';
+  const reports = canReview && params.get('view') === 'reports';
   const [date, setDate] = useState(() => iso(new Date()));
   const [data, setData] = useState(null);
   const [form, setForm] = useState(blank());
@@ -327,15 +330,16 @@ function Workspace() {
   return (
     <section className="ts-pro td">
       <header className="td-head">
-        <h1>{mine ? 'My timesheet' : 'Team timesheets'}</h1>
+        <h1>{reports ? 'Timesheet reports' : mine ? 'My timesheet' : 'Team timesheets'}</h1>
         {canReview && (
           <div className="ts-tabs" aria-label="Timesheet view">
-            {[[false, 'Team'], [true, 'Mine']].map(([own, label]) => (
-              <button key={label} aria-pressed={mine === own} onClick={() => setParams(own ? { view: 'mine' } : {}, { replace: true })}>{label}</button>
+            {[['', 'Team'], ['mine', 'Mine'], ['reports', 'Reports']].map(([view, label]) => (
+              <button key={label} aria-pressed={(reports ? 'reports' : mine ? 'mine' : '') === view} onClick={() => setParams(view ? { view } : {}, { replace: true })}>{label}</button>
             ))}
           </div>
         )}
       </header>
+      {reports ? <TimesheetReports /> : <>
       <div className="td-nav">
         <button aria-label="Previous day" onClick={() => go(move(date, -1))}><ChevronLeft size={18} /></button>
         <div>
@@ -451,6 +455,7 @@ function Workspace() {
           ))}
         </>
       )}
+      </>}
       {asking && <RequestDialog initial={asking} date={date} today={today} close={() => setAsking(null)}
         done={(text) => { setAsking(null); setNotice(text); load().catch((e) => setError(message(e))); }} />}
     </section>

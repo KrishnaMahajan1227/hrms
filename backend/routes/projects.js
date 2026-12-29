@@ -261,6 +261,7 @@ router.put('/tasks/:id/worklog',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canWork(u,task)||project.archived||task.archived)fail(403,'Only the assigned employee can log work');
  weekOf(req.body.date);
  const {start,end}=req.body,{hours}=span(start,end),notes=text(req.body.notes||'',2000);
+ if(!notes)fail(400,'Write notes about the work you did');
  try{
  const result=await mongoose.connection.transaction(async session=>{
   const fresh=await Task.findOne({_id:task._id,tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).session(session);if(!fresh||!await Project.exists({_id:project._id,tenantId:u.tenantId,archived:false}).session(session))fail(409,'Task or project changed');

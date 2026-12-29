@@ -82,8 +82,8 @@ export function LogHours({ start, data, employeeId, close, done }) {
             <input type="date" required max={localDay()} value={day} onChange={(e) => setDay(e.target.value)} />
           </label>
           <TimeRange start={from} end={to} required={!start.isNew} onChange={(a, b) => { setFrom(a); setTo(b); }} />
-          <label className="pm-field"><span>Notes (optional)</span>
-            <textarea rows={2} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <label className="pm-field"><span>What did you do? {(timed || !start.isNew) && "(required)"}</span>
+            <textarea required={timed || !start.isNew} pattern=".*\S.*" rows={2} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </label>
           <p>Only today is open. For an older day, send a change request from your <Link to="/timesheets?view=mine">timesheet</Link>.</p>
         </div>
