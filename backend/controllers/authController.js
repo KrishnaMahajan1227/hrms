@@ -42,7 +42,7 @@ const login = async (req, res) => {
 
   // sign JWT with employeeId so middlewares can read it quickly
   const token = jwt.sign(
-    { _id: user._id, tenantId: user.tenantId, role: user.role, employeeId, version: user.sessionVersion || 0 },
+    { _id: user._id, version: user.sessionVersion || 0 },
     process.env.JWT_SECRET,
     { expiresIn: '12h' }
   );
@@ -85,7 +85,7 @@ const getUsers = async (req, res) => {
     const users = await User.find({ tenantId }).select('name email');
     res.json(users);
   } catch (error) {
-    console.error('Error fetching users:', error);
+    console.error('Error fetching users:', error.name);
     res.status(500).json({ message: 'Server error' });
   }
 };

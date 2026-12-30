@@ -1,6 +1,5 @@
 // Downloadable timesheet and assignment reports (Admin and Manager only).
-const ExcelJS = require('exceljs');
-const PDFDocument = require('pdfkit');
+const send = require('../utils/reportFile');
 const Timesheet = require('../models/Timesheet');
 const Employee = require('../models/Employee');
 const Project = require('../models/Project');
@@ -93,74 +92,7 @@ async function collect(u, { from, to, employeeId, projectId }) {
 
 // The column that holds hours worked, totalled at the foot of each table.
 const totalColumn = { detail: 7, employee: 5, project: 3, task: 4, assignments: 9 };
-const footer = (type, rows) => columns[type].map((_, i) => i === 0 ? 'Total' : i === totalColumn[type] ? round(rows.reduce((t, r) => t + r[i], 0)) : '');
-
-async function excel(res, data, types, period) {
-  const book = new ExcelJS.Workbook();
-  const line = { style: 'thin', color: { argb: 'FFBFC5CD' } };
-  for (const type of types) {
-    const cols = columns[type], rows = data.tables[type];
-    const sheet = book.addWorksheet(titles[type], { views: [{ state: 'frozen', ySplit: 3 }],
-      pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:3' } });
-    sheet.columns = cols.map(c => ({ width: c[1] + 2 }));
-    sheet.addRow([titles[type]]).font = { bold: true, size: 14 };
-    sheet.addRow([period]);
-    [cols.map(c => c[0]), ...rows, footer(type, rows)].forEach((values, i) => {
-      const row = sheet.addRow(values);
-      row.eachCell({ includeEmpty: true }, (cell, n) => {
-        const numeric = cols[n - 1][2];
-        cell.border = { top: line, bottom: line, left: line, right: line };
-        cell.alignment = { vertical: 'top', wrapText: true, horizontal: numeric ? 'right' : 'left' };
-        if (numeric && i) cell.numFmt = /hours/i.test(cols[n - 1][0]) ? '0.00' : '0';
-        if (i === 0) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE3E8EF' } };
-        if (i === 0 || i === rows.length + 1) cell.font = { bold: true };
-      });
-    });
-    if (rows.length) sheet.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3 + rows.length, column: cols.length } };
-  }
-  res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.send(Buffer.from(await book.xlsx.writeBuffer()));
-}
-
-function pdf(res, data, types, period) {
-  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 28, bufferPages: true });
-  res.type('application/pdf');
-  doc.pipe(res);
-  const left = 28, width = doc.page.width - 56, bottom = doc.page.height - 44, pad = 3;
-  types.forEach((type, t) => {
-    if (t) doc.addPage();
-    const cols = columns[type], rows = data.tables[type];
-    const scale = width / cols.reduce((s, c) => s + c[1], 0), widths = cols.map(c => c[1] * scale);
-    doc.font('Helvetica-Bold').fontSize(13).text(titles[type], left, 28);
-    doc.font('Helvetica').fontSize(9).text(period);
-    let y = doc.y + 8;
-    const draw = (values, bold, fill) => {
-      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(8);
-      // A very long note is shortened so one row always fits on a page. Excel keeps all of it.
-      const text = values.map(v => { const s = String(v ?? ''); return s.length > 600 ? s.slice(0, 600) + '...' : s; });
-      const height = Math.max(...text.map((v, i) => doc.heightOfString(v || ' ', { width: widths[i] - 2 * pad }))) + 2 * pad;
-      if (y + height > bottom) { doc.addPage(); y = 28; if (!fill) { draw(cols.map(c => c[0]), true, true); doc.font(bold ? 'Helvetica-Bold' : 'Helvetica'); } }
-      let x = left;
-      text.forEach((v, i) => {
-        if (fill) doc.rect(x, y, widths[i], height).fill('#e3e8ef');
-        doc.lineWidth(0.5).rect(x, y, widths[i], height).stroke('#bfc5cd');
-        doc.fillColor('black').text(v, x + pad, y + pad, { width: widths[i] - 2 * pad, height: height - pad, align: cols[i][2] ? 'right' : 'left' });
-        x += widths[i];
-      });
-      y += height;
-    };
-    draw(cols.map(c => c[0]), true, true);
-    rows.forEach(r => draw(r));
-    draw(footer(type, rows), true);
-  });
-  const pages = doc.bufferedPageRange().count;
-  for (let i = 0; i < pages; i++) {
-    doc.switchToPage(i);
-    doc.page.margins.bottom = 0;
-    doc.font('Helvetica').fontSize(8).text(`Page ${i + 1} of ${pages}`, left, doc.page.height - 28, { width, align: 'right', lineBreak: false });
-  }
-  doc.end();
-}
+const tablesFor = (data, types) => types.map(t => ({ title: titles[t], columns: columns[t], rows: data.tables[t], totals: [totalColumn[t]] }));
 
 async function report(req, res) {
   const { type = 'detail', format = 'json', from, to } = req.query;
@@ -171,6 +103,6 @@ async function report(req, res) {
     tables: types.map(t => ({ type: t, title: titles[t], columns: columns[t].map(c => c[0]), rows: data.tables[t] })) });
   const period = `Period: ${from} to ${to}` + (types.includes('assignments') ? '  (assignments show the current position)' : '');
   res.attachment(`timesheet-${type}-${from}-to-${to}.${format}`);
-  return format === 'xlsx' ? excel(res, data, types, period) : pdf(res, data, types, period);
+  return send(res, format, tablesFor(data, types), period);
 }
-module.exports = { report };
+module.exports = { report, collect, tablesFor };

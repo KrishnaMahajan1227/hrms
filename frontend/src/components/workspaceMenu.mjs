@@ -45,6 +45,7 @@ const groups = [
     ['/service-desk', 'Service desk'],
     ['/workforce-overview', 'Workforce overview', null, { roles: people, duties: ['Executive'] }],
     ['/audit-log', 'Audit log', null, { roles: ['Admin'], duties: ['Internal auditor'] }],
+    ['/company-reports', 'Company reports', null, { roles: ['Admin'] }],
   ]],
   ['Account', [['/password', 'Change password']]],
 ];
@@ -54,7 +55,7 @@ const priorities = {
   Employee: ['My work', ['/attendance', '/projects', '/timesheets', '/leaves', '/requests', '/holidays', '/bulletins']],
   Manager: ['Team management', teamWork],
   HR: ['HR operations', ['/employees','/approvals', '/requests', '/leaves', '/onboarding', '/recruitment', '/attendance']],
-  Admin: ['Administration', ['/employees', '/projects','/approvals', '/workforce-overview', '/org-structure', '/audit-log']],
+  Admin: ['Administration', ['/employees', '/projects','/approvals', '/workforce-overview', '/org-structure', '/audit-log', '/company-reports']],
   Recruiter: ['Hiring', ['/recruitment', '/jobs', '/onboarding']],
   'Payroll specialist': ['Payroll operations', ['/payroll', '/payroll/close', '/payroll/run', '/salary-structure']],
   'IT operations': ['IT operations', ['/service-desk', '/onboarding', '/exit-clearance']],

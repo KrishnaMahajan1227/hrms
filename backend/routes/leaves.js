@@ -18,6 +18,10 @@ const {
 const leaveCtrl = require('../controllers/leaveController');
 
 
+router.get('/policy', authMiddleware, roleMiddleware(['Admin']), leaveCtrl.getPolicy);
+router.put('/policy', authMiddleware, roleMiddleware(['Admin']), leaveCtrl.savePolicy);
+router.post('/maternity', authMiddleware, roleMiddleware(['Admin','HR','Manager']), leaveCtrl.recordMaternity);
+
 // Employee can create; Admin/HR can also create on behalf of someone (if you want)
 router.post('/', authMiddleware, roleMiddleware(['Admin', 'HR', 'Employee', 'Manager']), validateLeave, createLeave);
 

@@ -13,6 +13,7 @@ import { AuthContext } from '../context/authContext';
 
 import { lazy, Suspense } from 'react';
 import '../styles/LeavePage.css';
+import { LeaveSettings, RecordMaternity } from '../components/LeaveAdmin';
 const Bar = lazy(() => import('../components/LeaveChart'));
 
 const api = (p) => `${apiBase}${p}`;
@@ -53,6 +54,8 @@ export default function LeavePage() {
     return Array.from(counts, ([_id,count])=>({_id,count}));
   },[leaves,canApproveHR,mine]);
   const [employees, setEmployees] = useState([]);
+  const [maternityStaff, setMaternityStaff] = useState([]);
+  const [dialog, setDialog] = useState('');
   const [locations, setLocations] = useState([]);
   const [employeeMe, setEmployeeMe] = useState(null);
 
@@ -107,14 +110,14 @@ export default function LeavePage() {
         ...config, params:{view:mine?'mine':'team'}
       });
       if (request.signal.aborted) return;
-      setLeaves(data.leaves); setBalances(data.balances); setEmployees(data.employees);
+      setLeaves(data.leaves); setBalances(data.balances); setEmployees(data.employees); setMaternityStaff(data.maternityStaff || []);
       setEmployeeMe(user.employeeId ? {_id:user.employeeId,location:data.location} : null);
       setError('');
     } catch (e) {
       if (!request.signal.aborted) setError(e.response?.data?.message || 'Could not update leave requests.');
     } finally { if (!request.signal.aborted) setLoading(false); }
   },[mine,user.employeeId]);
-  useQuietRefresh(loadCore,!busy && !showApply && !adjust && !rejecting && !loading);
+  useQuietRefresh(loadCore,!busy && !dialog && !showApply && !adjust && !rejecting && !loading);
 
   useEffect(() => {
     setLoading(true);
@@ -228,6 +231,8 @@ export default function LeavePage() {
             </div>
             <div className="workspace-actions">
               {role!=='Employee' && <ViewSwitch name="leave" mine={mine} disabled={busy} onChange={personal=>setParams(personal?{view:'mine'}:{},{replace:true})}/>}
+              {!mine && role==='Admin' && <Button variant="outline-secondary" onClick={()=>setDialog('settings')}>Leave settings</Button>}
+              {!mine && ['Admin','HR','Manager'].includes(role) && <Button variant="outline-secondary" onClick={()=>setDialog('maternity')}>Record maternity leave</Button>}
               {(!isEmployee || user.employeeId) && <Button className="leave-corp__btn-primary" onClick={openApply} disabled={busy}>Apply Leave</Button>}
               {mine && !user.employeeId && <Link to="/attendance">Set up employee profile</Link>}
             </div>
@@ -252,7 +257,7 @@ export default function LeavePage() {
                         disabled={loading}
                       >
                         <option value="">All Types</option>
-                        {LEAVE_TYPES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                        {LEAVE_TYPES.filter(t => !mine || t.key !== 'maternity').map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
                       </Form.Select>
                       <Form.Select
                         aria-label="Filter by leave status" value={fStatus}
@@ -317,7 +322,6 @@ export default function LeavePage() {
                     <div className="d-flex flex-column gap-2">
                       <div>Casual: <Badge bg="secondary">{myBalance.casual}</Badge></div>
                       <div>Sick: <Badge bg="secondary">{myBalance.sick}</Badge></div>
-                      <div>Maternity: <Badge bg="secondary">{myBalance.maternity}</Badge></div>
                     </div>
                   ) : !isEmployee ? (
                     <div className="leave-balances">
@@ -328,7 +332,7 @@ export default function LeavePage() {
                             <strong>{b.name}</strong>
                             {b.employeeId !== user.employeeId && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={()=>{setError('');setAdjust(b);}}>Adjust</Button>}
                           </div>
-                          <div className="leave-info">{LEAVE_TYPES.map(t=><span key={t.key}>{t.label} <b>{b[t.key]}</b></span>)}</div>
+                          <div className="leave-info">{LEAVE_TYPES.map(t=>b[t.key] !== undefined && <span key={t.key}>{t.label} <b>{b[t.key]}</b></span>)}</div>
                         </div>
                       ))}
                     </div>
@@ -395,6 +399,9 @@ export default function LeavePage() {
             </Col>
           </Row>
 
+          {dialog==='settings' && <LeaveSettings onClose={()=>setDialog('')} onSaved={text=>{setDialog('');setMsg(text);loadCore();}}/>}
+          {dialog==='maternity' && <RecordMaternity people={maternityStaff} onClose={()=>setDialog('')} onSaved={text=>{setDialog('');setMsg(text);loadCore();}}/>}
+
           {adjust && <Modal show onHide={() => setAdjust(null)} centered>
             <Modal.Header closeButton><Modal.Title>Adjust leave balance</Modal.Title></Modal.Header>
             <Form onSubmit={async event => {
@@ -410,7 +417,7 @@ export default function LeavePage() {
             }}>
               <Modal.Body>{error&&<Alert variant="danger">{error}</Alert>}<p>{adjust.name}</p>
                 <Form.Label htmlFor="balance-type">Leave type</Form.Label>
-                <Form.Select id="balance-type" name="leaveType">{['casual','sick','maternity'].map(k => <option key={k} value={k}>{k} ({adjust[k]} days available)</option>)}</Form.Select>
+                <Form.Select id="balance-type" name="leaveType">{['casual','sick','maternity'].filter(k => adjust[k] !== undefined).map(k => <option key={k} value={k}>{k} ({adjust[k]} days available)</option>)}</Form.Select>
                 <Form.Label htmlFor="remaining-days" className="mt-3">New remaining days</Form.Label>
                 <Form.Control id="remaining-days" type="number" name="remaining" min="0" step="0.5" required/>
                 <Form.Label htmlFor="balance-reason" className="mt-3">Reason for adjustment</Form.Label>
@@ -456,7 +463,7 @@ export default function LeavePage() {
                       <Form.Label>Leave Type</Form.Label>
                       <Form.Select name="leaveType" value={applyForm.leaveType} onChange={onChangeApply} required>
                         <option value="">Select Type</option>
-                        {LEAVE_TYPES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                        {LEAVE_TYPES.filter(t => t.key !== 'maternity').map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
                       </Form.Select>
                     </Form.Group>
                   </Col>

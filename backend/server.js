@@ -49,12 +49,13 @@ if (origins.length) {
 // Vercel sits behind one proxy; without this every visitor would share one rate limit.
 if (process.env.VERCEL) app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use((_req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY'});next();});
+app.use((_req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(self), geolocation=(self), microphone=()',...(process.env.VERCEL?{'Strict-Transport-Security':'max-age=31536000'}:{})});next();});
 app.use('/api',(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 // Larger JSON limits only for resumes and compressed camera captures.
 app.use('/api/public/candidates/apply', express.json({limit:'3mb'}));
 app.use(['/api/attendance/punch-in','/api/attendance/punch-out'],express.json({limit:'330kb'}));
 app.use(express.json({limit:'100kb'}));
+app.use('/api', require('./utils/publicData'));
 app.use('/api',(req,res,next)=>{
   const stack=[req.body,req.query];
   while(stack.length){
@@ -127,6 +128,7 @@ app.use('/api/public', publicRoutes);
 app.use('/api/offers', offersRoutes);
 app.use('/api/holidays', holidaysRoutes);
 app.use('/api/shifts', shiftsRoutes);
+app.use('/api/reports', require('./routes/reports'));
 app.use('/api/payroll', require('./routes/payroll'));
 app.use('/api/performance', require('./routes/performance'));
 

@@ -193,7 +193,7 @@ test('attendance and weekly decisions through the API', {skip:!process.env.TEST_
   });
 
   await t.test('weekly submissions, withdrawal, rejection, scoped atomic approval and edit locks',async()=>{
-    const day={date:today,entries:[{task:'Review',project:'App',start:'09:00',end:'12:00'}]};
+    const day={date:today,entries:[{task:'Review',project:'App',start:'09:00',end:'12:00',notes:'Reviewed work'}]};
     const save=(actor,status)=>call(actor,'PUT','/timesheets/day',day,status);
     const Sheet=db.model('Timesheet');
     const submit=async(actor,id,withdraw=false)=>call(actor,'POST','/timesheets/'+id+'/submit',

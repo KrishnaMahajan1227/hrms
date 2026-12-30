@@ -20,7 +20,7 @@ router.post('/logout', authMiddleware, async (req, res) => {
   await require('../models/User').updateOne({ _id: req.user._id }, { $inc: { sessionVersion: 1 } });
   res.sendStatus(204);
 });
-router.post('/password', authMiddleware, async (req, res) => {
+router.post('/password', limit('password-change',30), authMiddleware, async (req, res) => {
   const { currentPassword, password } = req.body;
   if(typeof currentPassword!=='string' || !currentPassword) return res.status(400).json({message:'Enter your current password.'});
   const error=passwordError(password);

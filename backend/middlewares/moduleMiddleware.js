@@ -17,8 +17,6 @@ function moduleMiddleware(required = []) {
         // Helpful message without leaking sensitive info
         return res.status(403).json({
           message: 'Unauthorized module access',
-          required,
-          have: mods,
         });
       }
 

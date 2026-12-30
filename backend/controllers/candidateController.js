@@ -161,6 +161,7 @@ const updateResume = async (req, res) => {
 
   const { tenantId } = req.user;
   const { id } = req.params;
+  if (!webLink(req.body.resumeUrl)) return res.status(400).json({ message: 'Resume link must start with http:// or https://' });
   const payload = {
     ...(req.body.resumeUrl ? { resumeUrl: req.body.resumeUrl } : {}),
     ...(req.body.resumePublicId ? { resumePublicId: req.body.resumePublicId } : {}),
@@ -279,7 +280,7 @@ const listInterviewers = async (req, res) => {
       .select('_id name email role');
     res.json(u);
   } catch (e) {
-    console.error('Error fetching interviewers:', e);
+    console.error('Error fetching interviewers:', e.name);
     res.status(500).json({ message: 'Server error' });
   }
 };

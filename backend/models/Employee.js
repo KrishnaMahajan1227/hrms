@@ -15,6 +15,7 @@ const employeeSchema = new mongoose.Schema({
     maternity: { type: Number, default: 90, min: 0 },
   },
   scheduleRevision: Number,
+  leaveYear: Number,
   managerUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   // inside employeeSchema definition
@@ -25,4 +26,12 @@ shiftId: { type: mongoose.Schema.Types.ObjectId, ref: 'Shift', default: null },
 employeeSchema.index({ tenantId:1, userId:1 });
 employeeSchema.index({ tenantId:1, managerUserId:1 });
 employeeSchema.index({ tenantId:1, name:1 });
+// New staff start the current year with the Admin's leave numbers.
+employeeSchema.pre('save', async function () {
+  if (!this.isNew) return;
+  this.leaveYear ??= new Date().getFullYear();
+  const policy = await require('./LeavePolicy').findOne({ tenantId: this.tenantId }).session(this.$session()).lean();
+  if (policy) this.leaveBalance = { casual: policy.casual, sick: policy.sick, maternity: policy.maternity };
+});
+
 module.exports = mongoose.model('Employee', employeeSchema);

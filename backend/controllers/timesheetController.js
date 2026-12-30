@@ -216,7 +216,7 @@ const listTimesheets = async (req, res) => {
 
     res.json(rows);
   } catch (err) {
-    console.error('listTimesheets error:', err);
+    console.error('listTimesheets error:', err.name);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -251,7 +251,7 @@ const listAnalytics = async (req, res) => {
 
     res.json(rows);
   } catch (err) {
-    console.error('listAnalytics error:', err);
+    console.error('listAnalytics error:', err.name);
     res.status(500).json({ message: 'Server error' });
   }
 };

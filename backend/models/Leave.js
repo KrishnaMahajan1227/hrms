@@ -4,7 +4,7 @@ const leaveSchema = new mongoose.Schema({
   tenantId: { type: String, required: true },
   employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
   isHalfDay: Boolean, halfDaySession: String, chargedDays: Number,
-  balanceVersion: Number,
+  balanceVersion: Number, deferred: Boolean,
   decisionNote: String,
   startDate: { type: Date, required: true },
   endDate: { type: Date, required: true },

@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: { proxy, strictPort:true, fs: { allow: [fileURLToPath(new URL('./', import.meta.url))] } },
     preview: { proxy },
-    esbuild: { logOverride: { 'react-19-ref-warning': 'silent' } },
+    esbuild: { logOverride: { 'react-19-ref-warning': 'silent' }, drop: mode === 'production' ? ['console', 'debugger'] : [] },
+    build: { sourcemap: false },
   };
 });

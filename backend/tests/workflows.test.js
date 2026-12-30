@@ -58,12 +58,14 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
   const employee = await create('Developer','Employee',manager.userId);
   const other = await create('Other','Employee');
   const future = new Date(); future.setDate(future.getDate()+15);
+  // Next year's leave is paid from next year's balance, so today's balance stays.
+  const casualAfter = future.getFullYear() > new Date().getFullYear() ? 10 : 9;
   while ([0,6].includes(future.getDay())) future.setDate(future.getDate()+1);
   const day = future.toLocaleDateString('en-CA');
   await t.test('a day is saved with start and end times, past days need the manager', async () => {
     const today = new Date().toLocaleDateString('en-CA', { timeZone:'Asia/Kolkata' });
     const past = new Date(Date.now()-3*86400000).toLocaleDateString('en-CA', { timeZone:'Asia/Kolkata' });
-    const row = (start,end) => ({start,end,task:'Review',project:'Platform'});
+    const row = (start,end) => ({start,end,task:'Review',project:'Platform',notes:'Reviewed code'});
     const sheet = await call(employee.token,'PUT','/timesheets/day',{date:today,entries:[row('09:00','13:00'),row('14:00','18:30')]});
     assert.equal(sheet.totalHours,8.5);
     await call(employee.token,'PUT','/timesheets/day',{date:today,entries:[row('09:00','13:00'),row('12:00','14:00')]},400);
@@ -81,7 +83,7 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     await call(hr.token,'PUT','/leaves/'+row._id,{status:'Manager_Approved'},404);
     await call(manager.token,'PUT','/leaves/'+row._id,{status:'Manager_Approved'});
     await call(manager.token,'PUT','/leaves/'+row._id,{status:'Manager_Approved'},409);
-    assert.equal((await call(employee.token,'GET','/leaves/balance'))[0].casual,9);
+    assert.equal((await call(employee.token,'GET','/leaves/balance'))[0].casual,casualAfter);
   });
   await t.test('regularisation rejection and corrected punches', async () => {
     const end = new Date(Date.now()-86400000);
@@ -103,7 +105,7 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     await call(hr.token,'PUT','/holidays/'+holiday._id,{isOptional:false},409);
     await call(hr.token,'DELETE','/holidays/'+holiday._id,undefined,409);
     await call(hr.token,'PUT','/holidays/'+holiday._id,{name:'Optional observance'});
-    assert.equal((await call(employee.token,'GET','/leaves/balance'))[0].casual,9);
+    assert.equal((await call(employee.token,'GET','/leaves/balance'))[0].casual,casualAfter);
     const adjust={leaveType:'sick',previous:7,remaining:9.5,reason:'Opening allocation'};
     await call(hr.token,'PUT','/leaves/balance/'+employee.id,adjust,204);
     await call(hr.token,'PUT','/leaves/balance/'+employee.id,adjust,409);
@@ -117,7 +119,7 @@ test('HR workflows and specialist assignments', { skip: !process.env.TEST_MONGO_
     try {
       const view=await call(employee.token,'GET',route+range+'&location=Mumbai&targetEmployeeId='+other.id);
       assert.equal(view.profile._id,employee.id);
-      assert.equal(view.profile.leaveBalance.casual,9);
+      assert.equal(view.profile.leaveBalance.casual,casualAfter);
       assert.equal(view.profile.userId,undefined);
       assert(view.records.length && view.records.every(row=>row.employeeId===employee.id));
       assert(view.leaves.length && view.leaves.every(row=>row.status==='Manager_Approved'));
