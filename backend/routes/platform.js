@@ -47,25 +47,58 @@ router.post('/companies',async(req,res)=>{
   res.status(201).json(company);
 });
 
-router.get('/companies',async(req,res)=>{
-  const [companies, admins, counts] = await Promise.all([
+async function directory(){
+  const [companies, admins, counts, staff] = await Promise.all([
     Company.find({tenantId:{$ne:platformTenant}}).select('+ownerPasswordHash').sort({createdAt:-1}).lean(),
     User.find({role:'Admin',disabled:{$ne:true}}).select('tenantId email activationExpires').lean(),
     User.aggregate([
     {$match:{role:{$ne:'Superadmin'},tenantId:{$ne:platformTenant}}},
     {$group:{_id:'$tenantId',total:{$sum:1},
       disabled:{$sum:{$cond:[{$eq:['$disabled',true]},1,0]}},
+      admins:{$sum:{$cond:[{$eq:['$role','Admin']},1,0]}},
+      hr:{$sum:{$cond:[{$eq:['$role','HR']},1,0]}},
+      managers:{$sum:{$cond:[{$eq:['$role','Manager']},1,0]}},
       setup:{$sum:{$cond:[{$and:[{$ne:['$disabled',true]},{$or:[{$eq:['$activationRequired',true]},{$ne:[{$ifNull:['$activationExpires',null]},null]}]}]},1,0]}}}}
-  ])
+  ]),
+    require('../models/Employee').aggregate([{$match:{tenantId:{$ne:platformTenant}}},{$group:{_id:'$tenantId',total:{$sum:1}}}])
   ]);
+  const employees=new Map(staff.map(s=>[s._id,s.total]));
   const contacts=new Map(companies.map(c=>[c.tenantId,c.contactEmail]));
   const owners=new Map(admins.filter(u=>contacts.get(u.tenantId)===u.email).map(u=>[u.tenantId,u]));
   const byTenant=new Map(counts.map(c=>[c._id,c]));
-  res.json(companies.map(c=>{
-    const {total,disabled,setup}=byTenant.get(c.tenantId) || {total:0,disabled:0,setup:0};
+  return companies.map(c=>{
+    const {total=0,disabled=0,setup=0,admins:adminCount=0,hr=0,managers=0}=byTenant.get(c.tenantId) || {};
     const {ownerPasswordHash,...company}=c;
-    return {...company,needsOwnerPassword:c.status==='Pending' && !ownerPasswordHash,accounts:total-disabled,userCounts:{total,activated:total-disabled-setup,awaiting:setup,disabled},hasOwner:owners.has(c.tenantId),awaitingSetup:!!owners.get(c.tenantId)?.activationExpires};
-  }));
+    return {...company,needsOwnerPassword:c.status==='Pending' && !ownerPasswordHash,accounts:total-disabled,userCounts:{total,activated:total-disabled-setup,awaiting:setup,disabled},hasOwner:owners.has(c.tenantId),awaitingSetup:!!owners.get(c.tenantId)?.activationExpires,
+      employees:employees.get(c.tenantId) || 0,roles:{Admin:adminCount,HR:hr,Manager:managers}};
+  });
+}
+router.get('/companies',async(_req,res)=>res.json(await directory()));
+
+// Platform actions only. Data inside a company is never shown to the Superadmin.
+async function activity(){
+  const rows=await Audit.find({tenantId:platformTenant}).sort({createdAt:-1}).limit(500).lean();
+  const [users,companies]=await Promise.all([
+    User.find({_id:{$in:rows.map(r=>r.userId).filter(Boolean)}}).select('name').lean(),
+    Company.find({_id:{$in:rows.map(r=>r.details?.companyId).filter(Boolean)}}).select('name').lean()]);
+  const names=new Map([...users,...companies].map(x=>[String(x._id),x.name]));
+  return rows.map(r=>({at:r.createdAt,by:names.get(String(r.userId)) || '',action:r.action,company:names.get(String(r.details?.companyId)) || r.details?.name || ''}));
+}
+router.get('/activity',async(_req,res)=>res.json(await activity()));
+
+router.get('/report/:kind',async(req,res)=>{
+  const {kind}=req.params,{format}=req.query;
+  if(!['companies','activity'].includes(kind)) fail(404,'Unknown report');
+  if(!['xlsx','pdf'].includes(format)) fail(400,'Choose Excel or PDF');
+  const day=v=>v?new Date(v).toLocaleDateString('en-CA'):'';
+  const column=(name,width,numeric)=>[name,width,numeric];
+  const table=kind==='companies' ? {title:'Companies',totals:[5,6,7,8],
+    columns:[column('Company',26),column('Status',10),column('Contact',20),column('Email',28),column('Registered',11),column('Users',8,true),column('Active',8,true),column('Disabled',9,true),column('Employees',10,true)],
+    rows:(await directory()).map(c=>[c.name,c.status,c.contactName||'',c.contactEmail||'',day(c.createdAt),c.userCounts.total,c.userCounts.activated,c.userCounts.disabled,c.employees])}
+  : {title:'Platform activity (latest 500)',columns:[column('Date',11),column('Time',8),column('By',22),column('Action',34),column('Company',30)],
+    rows:(await activity()).map(a=>[day(a.at),new Date(a.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}),a.by,a.action,a.company])};
+  res.attachment(`platform-${kind}-${day(new Date())}.${format}`);
+  await require('../utils/reportFile')(res,format,[table],'Generated on '+day(new Date()));
 });
 
 router.delete('/companies/:id',async(req,res)=>{

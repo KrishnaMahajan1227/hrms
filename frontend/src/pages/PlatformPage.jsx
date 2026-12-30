@@ -4,6 +4,7 @@ import {AuthContext} from '../context/authContext';
 import {apiBase} from '../api';
 import NewPassword from '../components/NewPassword';
 import '../styles/access.css';
+import { PlatformActivity, ReportButtons } from '../components/PlatformExtras';
 
 const url=apiBase+'/api/platform/companies';
 const actions={Pending:['approve','reject','delete'],Active:['suspend'],Suspended:['restore','archive'],Archived:['reopen'],Rejected:['delete']};
@@ -66,6 +67,7 @@ function OwnerPassword({row,busy,onSave}){
 export default function PlatformPage(){
   const {user,logout}=useContext(AuthContext);
   const [rows,setRows]=useState(null),[filter,setFilter]=useState('All'),[search,setSearch]=useState('');
+  const [tab,setTab]=useState('Overview');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(null),[creating,setCreating]=useState(false);
   const load=useCallback(async()=>{
     const {data}=await axios.get(url);
@@ -110,11 +112,22 @@ export default function PlatformPage(){
   return <main className="platform"><header><div><small>HR Suite · Superadmin</small><h1>Company administration</h1></div><button onClick={logout}>Sign out</button></header>
     {error && <p role="alert">{error}</p>}
     {!user.mustChangePassword && <>
-      <section className="platform-counts" aria-label="Company status filters">{['All','Pending','Active','Suspended'].map(s=>
-        <button key={s} aria-pressed={filter===s} onClick={()=>setFilter(s)}><strong>{rows?(s==='All'?rows.length:rows.filter(r=>r.status===s).length):'…'}</strong>{s==='All'?'Companies':s}</button>)}</section>
-      <Counts counts={totals} summary/>
+      <nav className="platform-tabs" aria-label="Superadmin sections">{['Overview','Companies','Activity','Account'].map(t=>
+        <button key={t} aria-current={tab===t?'page':undefined} onClick={()=>setTab(t)}>{t}</button>)}</nav>
+      {tab!=='Activity' && tab!=='Account' && <section className="platform-counts" aria-label="Company status filters">{['All','Pending','Active','Suspended'].map(s=>
+        <button key={s} aria-pressed={filter===s} onClick={()=>{setFilter(s);setTab('Companies');}}><strong>{rows?(s==='All'?rows.length:rows.filter(r=>r.status===s).length):'…'}</strong>{s==='All'?'Companies':s}</button>)}</section>}
+      {tab==='Overview' && <>
+        <Counts counts={totals} summary/>
+        <section className="platform-panel"><header><h2>Waiting for your approval</h2></header>
+          {!rows?<p>Loading…</p>:!rows.some(r=>r.status==='Pending')?<p>No pending registrations.</p>:<ul>{rows.filter(r=>r.status==='Pending').map(r=>
+            <li key={r._id}><strong>{r.name}</strong> · {r.contactEmail} <button onClick={()=>{setFilter('Pending');setSearch(r.name);setTab('Companies');}}>Review</button></li>)}</ul>}
+        </section>
+        <section className="platform-panel"><header><h2>Newest companies</h2></header>
+          {rows?.length?<ul>{rows.slice(0,5).map(r=><li key={r._id}><strong>{r.name}</strong> · {r.status} · {r.employees} employees</li>)}</ul>:<p>{rows?'No companies yet.':'Loading…'}</p>}
+        </section></>}
+      {tab==='Activity' && <PlatformActivity/>}
       {notice && <section role="status" className="platform-message"><p>{notice}</p> <button onClick={()=>setNotice(null)}>Dismiss</button></section>}
-      <section className="platform-panel"><header><h2>Company directory</h2>
+      {tab==='Companies' && <section className="platform-panel"><header><h2>Company directory</h2><ReportButtons kind="companies" onError={setError}/>
         <button onClick={()=>setCreating(v=>!v)} aria-expanded={creating}>{creating?'Cancel creation':'Add company'}</button></header>
         {creating && <CompanyForm onSave={data=>mutate(null,'create',data)} busy={busy}/>}
         <div className="platform-controls"><label>Search companies<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -123,15 +136,16 @@ export default function PlatformPage(){
         {!rows?<p>{error?'Company directory unavailable.':'Loading companies…'}</p>:!visible.length?<p>No companies match this view.</p>:visible.map(r=><article key={r._id}>
           <header><div><h3>{r.name}</h3><p>{[r.contactName,r.contactEmail].filter(Boolean).join(' · ') || 'Legacy workspace'}</p></div><b>{r.status}</b></header>
           <Counts counts={r.userCounts}/>
+          <p>Registered {r.createdAt?new Date(r.createdAt).toLocaleDateString('en-GB'):'—'} · Employees {r.employees ?? 0} · Admins {r.roles?.Admin ?? 0} · HR {r.roles?.HR ?? 0} · Managers {r.roles?.Manager ?? 0}</p>
           <div className="platform-actions">{actions[r.status].filter(a=>a!=='approve'||!r.needsOwnerPassword).map(a=>
             <button key={a} type="button" className={a==='delete'?'danger-action':undefined} disabled={busy} onClick={()=>mutate(r,a)}>{names[a]}</button>)}</div>
           {((r.status==='Pending' && r.needsOwnerPassword)||(r.status==='Active' && r.hasOwner)) &&
             <OwnerPassword key={r.status} row={r} busy={busy} onSave={password=>mutate(r,r.status==='Pending'?'approve':'reset-owner',{password})}/>}
           <details><summary>Edit company</summary><CompanyForm key={[r.name,r.contactName,r.contactEmail,r.status].join('|')} row={r} busy={busy} onSave={fields=>mutate(r,'edit',fields)}/></details>
         </article>)}
-      </section></>}
-    <details className="platform-panel" open={user.mustChangePassword || undefined}><summary>{user.mustChangePassword?'Set your private Superadmin password to continue':'Change Superadmin password'}</summary>
+      </section>}</>}
+    {(user.mustChangePassword || tab==='Account') && <details className="platform-panel" open><summary>{user.mustChangePassword?'Set your private Superadmin password to continue':'Change Superadmin password'}</summary>
       <form onSubmit={changePassword}><label>Current password<input type="password" name="currentPassword" autoComplete="current-password" required/></label>
-      <NewPassword/><label>Confirm new password<input type="password" name="confirm" autoComplete="new-password" required/></label><button disabled={busy}>Change password and sign out</button></form></details>
+      <NewPassword/><label>Confirm new password<input type="password" name="confirm" autoComplete="new-password" required/></label><button disabled={busy}>Change password and sign out</button></form></details>}
   </main>;
 }
