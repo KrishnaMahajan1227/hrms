@@ -51,6 +51,9 @@ router.get('/overview', async (req, res) => {
     employeeId?require('../models/ProjectTask').find({tenantId,assigneeId:employeeId,archived:false,historyOnly:{$ne:true},status:{$ne:'Completed'}}).populate('projectId','name archived').select('title projectId status').sort({createdAt:1}).limit(5).lean():[],
     reviewer ? Sheet.countDocuments({tenantId,status:'Pending',totalHours:{$gt:0},$and:approval}) : 0,
   ]);
+  const { loggedHours, statusOf } = require('../utils/progress');
+  const work = await loggedHours(tenantId, tasks.map(t => t._id));
+  tasks.forEach(t => { t.status = statusOf(t, work.get(String(t._id))?.hours); });
   res.json({ updates, requests, sheets:sheets+weeks, leaves, serviceActions, tasks:tasks.filter(t=>t.projectId&&!t.projectId.archived), todayLogged: Boolean(mine) });
 });
 

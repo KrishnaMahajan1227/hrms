@@ -30,7 +30,7 @@ async function provisionEmployee(actor, input, session, allowExisting = false) {
   let temporaryPassword = null;
   if (!user) {
     const temp = temporaryAccess(); temporaryPassword = temp.password;
-    user = new User({tenantId,name,email,...access,...temp,modules:selectedModules([...roleModules[access.role],...(assignments[access.duty]?.modules || []),...((actor.role === 'Admin' && input.modules) || [])])});
+    user = new User({tenantId,name,email,...access,...temp,modules:selectedModules([...roleModules[access.role],...(assignments[access.duty]?.modules || []),...(input.modules || [])])});
     await user.save({session});
   } else if (actor.role === 'Admin' && user.role !== 'Admin') {
     if (!reportingEligible(access.role,designation) && await Employee.exists({tenantId,managerUserId:user._id}).session(session)) fail(409,'Reassign direct reports first');

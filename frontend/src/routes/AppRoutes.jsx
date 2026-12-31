@@ -41,7 +41,6 @@ const MyReviews = screen('Performance/MyReviews');
 const TeamReviews = screen('Performance/TeamReviews');
 const AdminCycles = screen('Performance/AdminCycles');
 const ApplyJob = screen('ApplyJob');
-const CompanyReports = screen('CompanyReports');
 
 function Entry({ children, allowReturn = false }) {
   const { user, loading } = useContext(AuthContext);
@@ -104,8 +103,6 @@ export default function AppRoutes() {
           <Route path="/payroll/run" element={<PayrollRun />} />
           <Route path="/my-payslips" element={<EmployeePayslips />} />
           <Route path="/salary-structure" element={<SalaryStructurePage />} />
-
-          <Route path="/company-reports" element={<ProtectedRoute roles={['Admin']}><CompanyReports/></ProtectedRoute>}/>
 
           {/* performance */}
           <Route path="/performance/my-goals" element={<MyGoals />} />

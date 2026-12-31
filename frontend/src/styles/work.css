@@ -1,0 +1,147 @@
+/* Shared layout of the Projects and Timesheet screens. */
+.wk{--wk-line:#e3e7ef;--wk-soft:#f7f8fb;--wk-ink:#1d2438;--wk-muted:#667089;--wk-accent:#5a43d1;color:var(--wk-ink);font-size:14px}
+body .app-shell__content .wk{max-width:1400px;width:100%;margin-inline:auto;padding:0}
+.wk h1{font-size:24px;font-weight:700;margin:0}
+.wk h2{font-size:16px;font-weight:650;margin:0}
+.wk h2 span,.wk-tabs span,.wk-seg span,.wk-group button span{font-size:12px;font-weight:600;color:var(--wk-muted);background:#eef0f6;border-radius:20px;padding:1px 8px;margin-left:4px}
+.wk p{margin:0}
+body .app-shell__content .wk :where(button,.wk-button):where(:not(.wk-link,.pm-task-title)){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 12px;border:1px solid #d5dae6;border-radius:8px;background:#fff;color:var(--wk-ink);font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}
+body .app-shell__content .wk :is(.wk-primary,.pm-primary){background:var(--wk-accent);border-color:var(--wk-accent);color:#fff}
+body .app-shell__content .wk button.pm-danger{color:#b4232c}
+body .app-shell__content .wk button.icon{width:36px;padding:0}
+body .app-shell__content .wk button:disabled{opacity:.45;cursor:default}
+.wk .pm-board .pm-task-title{display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;border:0;background:none;padding:0;font-weight:600;line-height:1.4}
+body .app-shell__content .wk button.wk-link{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:0;min-height:0;color:var(--wk-ink);font-weight:600;text-align:left}
+body .app-shell__content .wk button.wk-link:hover{color:var(--wk-accent);text-decoration:underline}
+.wk :is(input:not([type=checkbox]),select,textarea){border:1px solid #d5dae6;border-radius:8px;background-color:#fff;min-height:36px;padding:6px 10px;font-size:13.5px;color:var(--wk-ink);max-width:100%}
+.wk-title{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:16px}
+.wk-title p{color:var(--wk-muted);margin-top:2px}
+.wk-title-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.wk-card{background:#fff;border:1px solid var(--wk-line);border-radius:12px;margin-bottom:16px;overflow:hidden}
+.wk-card.pad{padding:16px}
+.wk-tabs{display:flex;gap:4px;border-bottom:1px solid var(--wk-line);margin-bottom:16px;overflow-x:auto}
+body .app-shell__content .wk .wk-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--wk-muted);padding:10px 14px}
+body .app-shell__content .wk .wk-tabs button[aria-pressed=true]{border-bottom-color:var(--wk-accent);color:var(--wk-ink)}
+.wk-seg{display:inline-flex;background:#eef0f6;border-radius:9px;padding:3px;gap:2px}
+body .app-shell__content .wk .wk-seg button{border:0;background:none;min-height:30px}
+body .app-shell__content .wk .wk-seg button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #1d243822}
+.wk-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--wk-line)}
+.wk-toolbar>h2,.wk-toolbar>div:first-child:not(.wk-seg){margin-right:auto}
+.wk-toolbar>div>p{color:var(--wk-muted);font-size:12.5px}
+.wk-toolbar input[type=search]{min-width:220px}
+.wk-toolbar>.wk-seg{margin-left:auto}
+.wk-total{color:var(--wk-muted)}.wk-total b{font-size:20px;color:var(--wk-ink);margin-left:6px}
+.wk-scroll{overflow-x:auto}
+body .app-shell__content .wk table.wk-table{width:100%;border-collapse:collapse;margin:0;font-size:13.5px}
+body .app-shell__content .wk .wk-table thead th{background:var(--wk-soft);color:var(--wk-muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;font-weight:650;padding:8px 12px;border-bottom:1px solid var(--wk-line);text-align:left;white-space:nowrap}
+body .app-shell__content .wk .wk-table td{padding:9px 12px;border-bottom:1px solid #eef0f5;vertical-align:middle}
+body .app-shell__content .wk .wk-table :is(td,th):first-child{padding-left:16px}
+.wk-table tbody tr:not(.wk-group):not(.wk-detail):hover{background:#fafaff}
+.wk-table tr.editing{background:#f1eeff}
+.wk-table tr.break{color:var(--wk-muted)}
+.wk-name{min-width:260px;overflow-wrap:anywhere}
+.wk-name>b{font-weight:600}
+.wk small{display:block;color:var(--wk-muted);font-size:12px;font-weight:400}
+.wk em{font-style:normal;color:var(--wk-muted)}
+.wk-num{white-space:nowrap;font-variant-numeric:tabular-nums}
+.wk-actions{text-align:right;white-space:nowrap;width:1%}
+.wk-actions button+button{margin-left:6px}
+body .app-shell__content .wk .wk-group th{background:#fbfbfe;padding:7px 16px;border-bottom:1px solid var(--wk-line);border-top:1px solid var(--wk-line)}
+.wk-group th>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+body .app-shell__content .wk .wk-group button:not(.wk-link){border:0;background:none;padding:0;min-height:30px;font-size:13.5px}
+.wk-group-info{display:inline-flex;align-items:center;gap:10px;font-weight:500;font-size:12.5px;color:var(--wk-muted)}
+.wk progress{appearance:none;-webkit-appearance:none;width:90px;height:6px;border:0;border-radius:6px;overflow:hidden;background:#e9ebf2}
+.wk progress::-webkit-progress-bar{background:#e9ebf2}
+.wk progress::-webkit-progress-value{background:var(--wk-accent);border-radius:6px}
+.wk progress::-moz-progress-bar{background:var(--wk-accent)}
+.wk-bar{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wk-badge{display:inline-flex;align-items:center;gap:4px;border-radius:20px;padding:3px 10px;font-size:12px;font-weight:600;white-space:nowrap;background:#eef0f6;color:#4a5370}
+.wk :is(.wk-badge,select.wk-status):is([data-v="In Progress"],[data-v=Active],[data-v=Medium]){background-color:#e8f0fd;color:#1d55a8}
+.wk :is(.wk-badge,select.wk-status):is([data-v=Completed],[data-v=Approved],[data-v="On track"]){background-color:#e4f5ec;color:#176844}
+.wk :is(.wk-badge,select.wk-status):is([data-v="In Review"],[data-v="On Hold"],[data-v=Pending],[data-v=Behind],[data-v=High]){background-color:#fdf1dc;color:#8a5800}
+.wk .wk-badge:is([data-v=Overdue],[data-v=Rejected],[data-v=Urgent]){background:#fde8e8;color:#a32129}
+.wk select.wk-status{min-width:128px;min-height:30px;padding:3px 8px;font-size:12.5px;font-weight:600;border-color:transparent}
+.wk-empty{padding:22px 16px;text-align:center;color:var(--wk-muted)}
+.wk-note{padding:8px 16px;color:var(--wk-muted);font-size:13px}.wk-note.warn{color:#a32129}
+.wk-alert{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:#fff8e8;border:1px solid #f0dcae;border-radius:10px;padding:10px 14px;margin-bottom:12px}
+.wk-alert>span,.wk-alert>b{margin-right:auto}.wk-alert.ok{background:#ecf8f1;border-color:#bfe3cd}
+
+/* Project detail */
+.wk-crumb{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.wk-head{padding:18px 20px 0}
+.wk-head-top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
+.wk-head h2{font-size:21px;margin-bottom:6px}
+.wk-meta{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;color:var(--wk-muted);font-size:13px}
+body .app-shell__content .wk .wk-desc{margin-top:10px;color:var(--wk-muted);max-width:90ch;font-size:13px}
+.wk-stats{display:flex;flex-wrap:wrap;gap:12px 40px;margin:16px -20px 0;padding:12px 20px;border-top:1px solid var(--wk-line);background:var(--wk-soft)}
+.wk-stats dt{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--wk-muted);font-weight:600}
+.wk-stats dd{margin:2px 0 0;font-size:18px;font-weight:700;display:flex;align-items:center;gap:10px;min-height:28px}
+.wk-stats .wide{flex:1 1 220px}.wk-stats .wide progress{width:100%;max-width:320px;height:8px}
+.wk-stats .late dd{color:#a32129}
+.wk-team{gap:0!important}
+.wk-team i{display:grid;place-items:center;width:28px;height:28px;margin-right:-6px;border-radius:50%;border:2px solid #fff;background:#e7e2fb;color:#3d2c9e;font-size:10.5px;font-style:normal;font-weight:700}
+
+/* Timesheet */
+.wk-datebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--wk-line)}
+.wk-week-status{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-left:auto;color:var(--wk-muted)}
+.wk-week-status b{color:var(--wk-ink);font-size:18px;margin-left:4px}
+.wk-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+body .app-shell__content .wk .wk-days button{flex-direction:column;gap:0;border:0;border-right:1px solid var(--wk-line);border-bottom:3px solid transparent;border-radius:0;padding:8px 2px}
+body .app-shell__content .wk .wk-days button[aria-pressed=true]{background:#f3f0ff;border-bottom-color:var(--wk-accent)}
+.wk-days strong{font-size:18px}
+.wk-days span{font-size:12px;color:var(--wk-muted);min-height:18px}.wk-days span.has{color:#176844;font-weight:700}
+.wk-entry{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:14px 16px;background:var(--wk-soft);border-top:1px solid var(--wk-line)}
+.wk-entry>*{flex:0 1 130px;min-width:0}
+.wk-entry>.grow{flex:1 1 280px}.wk-entry>.notes{flex:1 1 260px}.wk-entry>.fit{flex:0 0 90px}
+.wk-entry :is(label,.wk-field,.td-cell){display:flex;flex-direction:column;gap:4px;margin:0}
+.wk-entry :is(label,.wk-field,.td-cell)>span{font-size:12px;font-weight:600;color:var(--wk-muted)}
+.wk-entry :is(input,select){width:100%}
+.wk-entry output{display:flex;align-items:center;min-height:36px;font-weight:700}
+.wk-entry>.wk-entry-actions{flex:0 0 auto;display:flex;gap:8px;margin-left:auto}
+.wk-detail>td{background:var(--wk-soft)}
+.wk-detail table{background:#fff}
+.wk-detail ul{list-style:none;margin:8px 0 0;padding:0;background:#fff}
+.wk-detail li{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #eef0f5}
+.wk-detail li>span:first-child{margin-right:auto}
+
+@media (max-width:760px){
+ .wk-table thead{display:none}
+ body .app-shell__content .wk table.wk-table,.wk-table tbody,.wk-table tr,.wk-table th{display:block;width:100%}
+ body .app-shell__content .wk .wk-table tr:not(.wk-group){display:flex;flex-wrap:wrap;gap:6px 14px;padding:10px 14px;border-bottom:1px solid var(--wk-line)}
+ body .app-shell__content .wk .wk-table td{display:block;border:0;padding:0}
+ body .app-shell__content .wk .wk-table td[data-label]::before{content:attr(data-label) ': ';color:var(--wk-muted);font-size:12px}
+ body .app-shell__content .wk .wk-table td:is(.wk-name,.wk-actions){flex:1 1 100%;min-width:0;width:auto;text-align:left;padding:0}
+ body .app-shell__content .wk .wk-table td:empty{display:none}
+ body .app-shell__content .wk .wk-table .wk-detail>td{flex:1 1 100%}
+ .wk-toolbar input[type=search],.wk-toolbar select{width:100%;min-width:0}
+ .wk-toolbar>.wk-seg{margin-left:0}
+ .wk-entry>*,.wk-entry>.grow,.wk-entry>.notes{flex:1 1 100%}
+ .wk-entry>.wk-field:not(.grow):not(.notes),.wk-entry>.td-cell{flex:1 1 30%}
+ .wk-week-status{margin-left:0;width:100%}
+ .wk-days strong{font-size:15px}.wk-days span{font-size:10px}
+}
+body .app-shell__content .wk :is(.wk-primary,.pm-primary):is(:hover,:focus,:active):not(:disabled){background:#4a34bb;border-color:#4a34bb;color:#fff}
+
+/* Selection uses the same task list on the project and team screens. */
+.wk .wk-task-list{overflow:clip}
+.wk-bulk[data-selected=true]{position:sticky;top:0;z-index:3;background:white;box-shadow:0 2px 6px #1d24380a}
+.wk-bulk,.wk-bulk label,.wk-task-pick{display:flex;align-items:center;gap:10px}
+.wk-bulk{padding:9px 16px;border-bottom:1px solid var(--wk-line);flex-wrap:wrap;min-height:48px;font-size:13px}
+.wk-bulk label{font-weight:600;cursor:pointer;margin:0}
+.wk-bulk span{color:var(--wk-muted);margin-left:auto}
+.wk .wk-bulk input,.wk .wk-task-pick input{width:17px;height:17px;flex:none;cursor:pointer;accent-color:var(--wk-accent);margin:0}
+.wk-task-pick .wk-link{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.wk-transfer-list{max-height:32dvh;overflow:auto;border:1px solid var(--wk-line);border-radius:10px;flex-shrink:0;overflow-wrap:anywhere}
+.wk-transfer-list h3{background:var(--wk-soft);padding:10px 12px;margin:0;font-size:13px}
+.wk-transfer-list section>div{padding:9px 12px;border-top:1px solid var(--wk-line)}
+.wk-transfer-list strong{font-weight:600;font-size:14px}
+.wk-transfer-list small{margin-top:2px}
+.wk-transfer .pm-field small{margin-top:3px}
+.wk-transfer .pm-form-body p{font-size:13px;margin:0}
+@media(min-width:761px){.wk .wk-toolbar>select{max-width:240px}}
+@media(max-width:760px){
+ .wk-bulk .wk-primary{flex-basis:100%}
+ .wk-bulk{padding:9px 14px}
+ .wk .wk-task-pick input{width:20px;height:20px}
+ .wk .wk-task-pick{min-height:30px}
+}

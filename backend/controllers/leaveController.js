@@ -6,8 +6,6 @@ const { managerScope, fail, dayStart } = require('../utils/workforce');
 const { approvalScope, approverUsers } = require('../utils/approvers');
 const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const Leave = require('../models/Leave');
-const LeavePolicy = require('../models/LeavePolicy');
-const { policyFor, promised } = require('../utils/leaveYear');
 const Employee = require('../models/Employee');
 const Notification = require('../models/Notification');
 const AuditLog = require('../models/AuditLog');
@@ -92,7 +90,6 @@ const createLeave = async (req, res) => {
   const endDate = parseLocalYMD(req.body.endDate);
   if (startDate > endDate) fail(400, 'End date must follow the start date');
   if (['Employee','Manager'].includes(role) && String(req.user.employeeId) !== employeeId) fail(403, 'Submit only your own leave');
-  if (leaveType === 'maternity') fail(403, 'Maternity leave is recorded by your manager or HR. Please talk to them.');
   const half = req.body.isHalfDay === true;
   if (half && (+startDate !== +endDate || !['First Half','Second Half'].includes(halfDaySession))) fail(400, 'Select one day and a half-day session');
   const leave = await mongoose.connection.transaction(async session => {
@@ -106,14 +103,7 @@ const createLeave = async (req, res) => {
     let days = await calculateLeaveDays({ tenantId, startDate, endDate, employeeLocation: employee.location });
     if (!days) fail(400, 'Select at least one working day');
     if (half) days = 0.5;
-    if (!['wfh','on-duty'].includes(leaveType)) {
-      const year = startDate.getFullYear();
-      // Next year's leave is checked against next year's allowance.
-      const available = year > new Date().getFullYear()
-        ? (await policyFor(tenantId, session))[leaveType] - await promised(tenantId, employeeId, leaveType, year, ['Pending','Manager_Approved'], session)
-        : employee.leaveBalance?.[leaveType] ?? 0;
-      if (available < days) fail(400, 'Insufficient leave balance');
-    }
+    if (!['wfh','on-duty'].includes(leaveType) && (employee.leaveBalance?.[leaveType] ?? 0) < days) fail(400, 'Insufficient leave balance');
     const [row] = await Leave.create([{ tenantId, employeeId, startDate, endDate, reason, leaveType, status: 'Pending',
       balanceVersion: 2, chargedDays: days, isHalfDay: half, halfDaySession: half ? halfDaySession : undefined }], { session });
     const reviewers = (await approverUsers(tenantId, employee, session)).map(r => r._id);
@@ -167,16 +157,7 @@ const updateLeave = async (req, res) => {
     const balance = 'leaveBalance.' + leave.leaveType;
     // Earlier releases charged at HR approval. Honour that charge for in-flight legacy requests.
     const previouslyCharged = leave.status === 'HR_Approved' && leave.balanceVersion !== 2;
-    const year = leave.startDate.getFullYear();
-    const later = year > new Date().getFullYear() && !previouslyCharged && !['wfh','on-duty'].includes(leave.leaveType);
-    if (status === 'Manager_Approved' && later) {
-      // Paid from next year's balance when that year starts.
-      const free = (await policyFor(tenantId, session))[leave.leaveType] - await promised(tenantId, employee._id, leave.leaveType, year, ['Manager_Approved'], session);
-      if (free < days) fail(409, 'Insufficient leave balance');
-      leave.deferred = true;
-      leave.chargedDays = days;
-    }
-    if (status === 'Manager_Approved' && !later && !previouslyCharged && !['wfh','on-duty'].includes(leave.leaveType)) {
+    if (status === 'Manager_Approved' && !previouslyCharged && !['wfh','on-duty'].includes(leave.leaveType)) {
       const debit = await Employee.updateOne({ tenantId, _id: employee._id, [balance]: { $gte: days } },
         { $inc: { [balance]: -days } }, { session });
       if (!debit.matchedCount) fail(409, 'Insufficient remaining leave balance');
@@ -197,69 +178,6 @@ const updateLeave = async (req, res) => {
     return leave;
   });
   res.json(result);
-};
-
-/* -------------------- MATERNITY (recorded by staff, approved at once) -------------------- */
-const recordMaternity = async (req, res) => {
-  const { tenantId, _id: userId } = req.user;
-  const { employeeId, startDate: from, endDate: to, reason } = req.body;
-  const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
-  if (!mongoose.isObjectIdOrHexString(employeeId) || !isDate(from) || !isDate(to) || from > to ||
-      typeof reason !== 'string' || !reason.trim() || reason.length > 500) fail(400, 'Choose the employee, both dates and a note');
-  if (String(req.user.employeeId) === employeeId) fail(403, 'Another person must record your leave');
-  const scope = await managerScope(req.user, true);
-  if (!await Employee.exists({ tenantId, $and: [{ _id: employeeId }, scope.employeeId ? { _id: scope.employeeId } : {}] })) fail(404, 'Employee not found');
-  const startDate = parseLocalYMD(from), endDate = parseLocalYMD(to);
-  await mongoose.connection.transaction(async session => {
-    const employee = await lockSchedule(tenantId, employeeId, session);
-    await requireOpenPeriod(tenantId, startDate, endDate, session);
-    if (await Leave.exists({ tenantId, employeeId, status: { $nin: ['Rejected','Withdrawn'] }, startDate: { $lte: endDate }, endDate: { $gte: startDate } }).session(session))
-      fail(409, 'An active request already covers these dates');
-    const covered = { $gte: startDate, $lt: new Date(+endDate + 86400000) };
-    if (await Attendance.exists({ tenantId, employeeId, date: covered, $or: [{ clockIn: { $ne: null } }, { status: { $in: ['Present','Half-Day'] } }] }).session(session))
-      fail(409, 'Attendance already exists for these dates');
-    const days = await calculateLeaveDays({ tenantId, startDate, endDate, employeeLocation: employee.location });
-    if (!days) fail(400, 'Select at least one working day');
-    const year = startDate.getFullYear(), later = year > new Date().getFullYear();
-    const free = later ? (await policyFor(tenantId, session)).maternity - await promised(tenantId, employeeId, 'maternity', year, ['Manager_Approved'], session)
-      : employee.leaveBalance?.maternity ?? 0;
-    if (free < days) fail(400, 'Maternity balance is only ' + free + ' days. Ask the Admin to change it.');
-    if (!later) await Employee.updateOne({ tenantId, _id: employeeId }, { $inc: { 'leaveBalance.maternity': -days } }, { session });
-    const [row] = await Leave.create([{ tenantId, employeeId, startDate, endDate, reason: reason.trim(), leaveType: 'maternity',
-      status: 'Manager_Approved', managerApprover: userId, balanceVersion: 2, chargedDays: days, deferred: later }], { session });
-    await Attendance.updateMany({ tenantId, employeeId, status: 'Absent', clockIn: null, date: covered },
-      { $set: { status: 'On-Leave', notes: 'Auto-marked from approved leave' } }, { session });
-    await AuditLog.create([{ tenantId, userId, action: 'recorded maternity leave', details: { leaveId: row._id, employeeId } }], { session });
-  });
-  res.sendStatus(201);
-};
-
-/* -------------------- LEAVE SETTINGS (Admin) -------------------- */
-const getPolicy = async (req, res) => {
-  const { casual, sick, maternity, carryCasual, carrySick } = await policyFor(req.user.tenantId);
-  res.json({ casual, sick, maternity, carryCasual, carrySick });
-};
-const savePolicy = async (req, res) => {
-  const { tenantId, _id: userId } = req.user;
-  const next = {};
-  for (const key of ['casual','sick','maternity','carryCasual','carrySick']) {
-    const value = req.body[key];
-    if (typeof value !== 'number' || value < 0 || value > 366 || !Number.isInteger(value * 2)) fail(400, 'Enter days between 0 and 366 (half days allowed)');
-    next[key] = value;
-  }
-  await mongoose.connection.transaction(async session => {
-    const before = await policyFor(tenantId, session);
-    await LeavePolicy.updateOne({ tenantId }, { $set: next }, { upsert: true, session });
-    // Optional: move this year's balances by the difference, so used and adjusted days stay correct.
-    if (req.body.applyNow === true) {
-      const set = {};
-      for (const type of ['casual','sick','maternity'])
-        set['leaveBalance.' + type] = { $max: [0, { $add: [{ $ifNull: ['$leaveBalance.' + type, 0] }, next[type] - before[type]] }] };
-      await Employee.updateMany({ tenantId }, [{ $set: set }], { session });
-    }
-    await AuditLog.create([{ tenantId, userId, action: 'updated leave settings', details: { ...next, applyNow: req.body.applyNow === true } }], { session });
-  });
-  res.sendStatus(204);
 };
 
 /* -------------------- ANALYTICS -------------------- */
@@ -303,16 +221,16 @@ const getLeaveBalance = async (req, res) => {
     employees = await Employee.find(q, 'name leaveBalance');
   }
 
-  res.json(formatBalances(employees, ['Admin','HR'].includes(role)).map(b => String(b.employeeId) === String(userEmployeeId) ? { ...b, maternity: undefined } : b));
+  res.json(formatBalances(employees));
 };
 
-function formatBalances(employees, withMaternity) {
+function formatBalances(employees) {
   return employees.map((e) => ({
     employeeId: e._id,
     name: e.name,
     casual: e.leaveBalance?.casual ?? 0,
     sick: e.leaveBalance?.sick ?? 0,
-    ...(withMaternity && { maternity: e.leaveBalance?.maternity ?? 0 }),
+    maternity: e.leaveBalance?.maternity ?? 0,
   }));
 
 }
@@ -331,10 +249,7 @@ async function leaveWorkspace(req, res) {
     Employee.find(personalBalance ? {tenantId, _id:employeeId} : {tenantId})
       .select(personalBalance ? 'name leaveBalance' : 'name email leaveBalance'),
   ]);
-  const balances = formatBalances(people, !personalBalance);
-  // Staff who may have maternity leave recorded for them by this user.
-  const team = mine ? [] : await Employee.find({tenantId, ...(scope.employeeId && {_id:scope.employeeId})}).select('name').sort({name:1}).lean();
-  const maternityStaff = team.filter(e => String(e._id) !== String(employeeId));
+  const balances = formatBalances(people);
   const employees = personalBalance ? [] : people.map(({_id,name,email})=>({_id,name,email}));
   const decidable = new Set((await Leave.find({tenantId, status:{$in:['Pending','HR_Approved']}, $and:await approvalScope(req.user)}).distinct('_id')).map(String));
   // Show who each request is waiting for, or who decided it.
@@ -342,7 +257,7 @@ async function leaveWorkspace(req, res) {
   const approvers = new Map(await Promise.all(staff.map(async e => [String(e._id), (await approverUsers(tenantId, e)).map(a=>a.name).join(', ')])));
   const deciders = new Map((await User.find({tenantId, _id:{$in:rows.map(r=>r.managerApprover).filter(Boolean)}}).select('name').lean()).map(x=>[String(x._id),x.name]));
   const leaves = rows.map(r => ({...r, canDecide:decidable.has(String(r._id)), approver:deciders.get(String(r.managerApprover)) || approvers.get(String(r.employeeId?._id)) || ''}));
-  res.json({ leaves, balances, employees, maternityStaff, location:personalBalance ? location : '' });
+  res.json({ leaves, balances, employees, location:personalBalance ? location : '' });
 }
 
 
@@ -398,7 +313,7 @@ const listMyApproved = async (req, res) => {
 
     res.json(rows);
   } catch (e) {
-    console.error('listMyApproved error', e.name);
+    console.error('listMyApproved error', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -406,9 +321,6 @@ const listMyApproved = async (req, res) => {
 module.exports = {
   leaveWorkspace,
   adjustBalance,
-  recordMaternity,
-  getPolicy,
-  savePolicy,
   validateLeave,
   validateLeaveStatus,
   createLeave,

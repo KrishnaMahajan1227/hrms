@@ -91,7 +91,7 @@ test('holiday marking and manager project control', {skip:!process.env.TEST_MONG
     const second=await call('krishna','POST','/projects/'+p._id+'/tasks',{title:'Test',assigneeId:staff.kartik.id,estimatedHours:30},201);
     assert.equal((await read()).project.progress,0);
     const today=require('../utils/timesheetDay').today();
-    await call('kartik','PUT','/timesheets/day',{date:today,entries:[{taskId:task._id,start:'10:00',end:'15:00',notes:'Built screens'}]});
+    await call('kartik','PUT','/timesheets/day',{date:today,entries:[{taskId:task._id,start:'10:00',end:'15:00'}]});
     let now=await read();
     assert.deepEqual([now.task.status,now.task.progress,now.project.progress],['In Progress',50,13]);
     assert.equal((await call('kartik','GET','/projects/my-tasks')).length,2);

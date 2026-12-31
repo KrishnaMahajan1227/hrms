@@ -9,7 +9,7 @@ import '../styles/EmployeeDashboard.css';
 
 const EmployeeDashboard = () => {
   const { user } = useContext(AuthContext);
-  const [leaveBalance, setLeaveBalance] = useState({ casual: 0, sick: 0 });
+  const [leaveBalance, setLeaveBalance] = useState({ casual: 0, sick: 0, maternity: 0 });
   const [recentLeaves, setRecentLeaves] = useState([]);
   const [recentAttendance, setRecentAttendance] = useState([]);
   const [notifications, setNotifications] = useState([]);
@@ -31,7 +31,7 @@ const EmployeeDashboard = () => {
           headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
         }),
       ]);
-      const userBalance = balanceRes.data.find(b => b.employeeId === user.employeeId) || { casual: 0, sick: 0 };
+      const userBalance = balanceRes.data.find(b => b.employeeId === user.employeeId) || { casual: 0, sick: 0, maternity: 0 };
       setLeaveBalance(userBalance);
       setRecentLeaves(leavesRes.data.slice(0, 5));
       setRecentAttendance(attendanceRes.data.slice(0, 5));
@@ -78,7 +78,8 @@ const EmployeeDashboard = () => {
                 <Card.Body>
                   <Card.Title>
                     Casual: {leaveBalance.casual} Days<br />
-                    Sick: {leaveBalance.sick} Days
+                    Sick: {leaveBalance.sick} Days<br />
+                    Maternity: {leaveBalance.maternity} Days
                   </Card.Title>
                   <Card.Text>Available leave balances</Card.Text>
                 </Card.Body>

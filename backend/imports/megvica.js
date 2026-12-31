@@ -140,7 +140,7 @@ async function apply(u,revision,session) {
   const history = new Project({...common,name:website,status:'Completed',startDate:noon(websiteDays[0]),dueDate:noon(websiteDays.at(-1)),
     description:'Website work completed 12–22 Dec 2026. Daily hours are estimates entered after the work.'});
   const active = new Project({...common,name:crm,startDate:noon(start),dueDate:noon(summary.days.at(-1)),priority:'High',
-    description:'Worklane V6 • 3 frontend and 4 backend interns. Open each task for the dated plan. Update progress and record actual hours in My timesheet.'});
+    description:'Worklane V6 • 3 frontend and 4 backend interns. Open each task for the plan. Update progress and record actual hours in My timesheet.'});
   const tasks = [], drafts = [];
   for (const person of team) {
     const identity = {tenantId,createdBy:u._id,assigneeId:person.employeeId};

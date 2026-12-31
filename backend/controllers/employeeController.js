@@ -78,7 +78,7 @@ const getEmployees = async (req, res) => {
       res.set('X-HR-Check-Reporting','1');
     res.json(employees);
   } catch (error) {
-    console.error('Error fetching employees:', error.name);
+    console.error('Error fetching employees:', error);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -93,7 +93,7 @@ const getEmployeeById = async (req, res) => {
     }
     res.json(employee);
   } catch (error) {
-    console.error('Error fetching employee:', error.name);
+    console.error('Error fetching employee:', error);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -173,7 +173,7 @@ const getEmployeeAnalytics = async (req, res) => {
     const totalEmployees = await Employee.countDocuments({ tenantId });
     res.json({ totalEmployees });
   } catch (error) {
-    console.error('Error fetching analytics:', error.name);
+    console.error('Error fetching analytics:', error);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -184,11 +184,9 @@ const getEmployeeMe = async (req, res) => {
     if (!employeeId) return res.status(404).json({ message: 'Employee profile not linked' });
     const employee = await Employee.findOne({ _id: employeeId, tenantId }).populate('userId', 'email modules role disabled duty');
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    const own = employee.toObject();
-    delete own.leaveBalance?.maternity;
-    res.json(own);
+    res.json(employee);
   } catch (error) {
-    console.error('Error fetching employee:', error.name);
+    console.error('Error fetching employee:', error);
     res.status(500).json({ message: 'Server error' });
   }
 };

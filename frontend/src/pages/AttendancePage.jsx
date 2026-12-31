@@ -597,6 +597,7 @@ export default function AttendancePage() {
                         <Form.Select value={apply.type} onChange={(e) => setApply({ ...apply, type: e.target.value })}>
                           <option value="Casual">Casual</option>
                           <option value="Sick">Sick</option>
+                          <option value="Maternity">Maternity</option>
                           <option value="WFH">WFH</option>
                           <option value="OnDuty">OnDuty</option>
                         </Form.Select>

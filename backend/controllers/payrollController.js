@@ -379,7 +379,7 @@ const exportCSV = async (req, res) => {
     ]);
   }
 
-  const csv = require('../utils/csv')(rows);
+  const csv = rows.map(r => r.join(',')).join('\n');
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="payroll_${cycle.year}_${cycle.month}.csv"`);
   res.send(csv);

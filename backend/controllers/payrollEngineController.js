@@ -147,10 +147,10 @@ const exportRegister = async (req, res) => {
     'Basic','HRA','Special','Allowances','Overtime','Gross',
     'PF','ESI','PT','TDS','Others','Deductions','NetPay',
   ];
-  const csv = require('../utils/csv')([
-    header,
+  const csv = [
+    header.join(','),
     ...rows.map(r => ([
-      r.meta?.employeeName || r.employeeId?.name || '',
+      `"${(r.meta?.employeeName || r.employeeId?.name || '').replace(/"/g, '""')}"`,
       r.workingDays,
       r.payableDays,
       r.lopDays,
@@ -168,8 +168,8 @@ const exportRegister = async (req, res) => {
       r.deductions.others,
       r.deductions.total,
       r.netPay,
-    ]))
-  ]);
+    ].join(',')))
+  ].join('\n');
 
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="payroll_register_${run.cycleId.year}_${String(run.cycleId.month).padStart(2,'0')}.csv"`);

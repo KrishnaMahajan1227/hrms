@@ -10,6 +10,7 @@ const Holiday = require('../models/Holiday');
 const { companyWeeklyOffs } = require('../utils/weeklyOff');
 const Unlock = require('../models/TimesheetUnlock');
 const Notification = require('../models/Notification');
+const { loggedHours, statusOf } = require('../utils/progress');
 const { same, weekOf, isBreakRow } = require('../utils/projectRules');
 const { breakName, clock } = require('../utils/breaks');
 const Attendance = require('../models/Attendance');
@@ -39,11 +40,12 @@ const saveDay = async (req, res) => {
   weekOf(date);
   const ids = [...new Set(entries.map(e => e.taskId).filter(Boolean))];
   if (ids.some(id => !mongoose.isValidObjectId(id))) fail(400, 'Invalid task');
-  const tasks = await Task.find({ _id: { $in: ids }, tenantId: u.tenantId, assigneeId: u.employeeId, archived: false })
-    .select('title projectId')
-    .populate({ path: 'projectId', select: 'name archived', match: { tenantId: u.tenantId } }).lean();
   try {
     const sheet = await mongoose.connection.transaction(async session => {
+      // Validate assignments in the same snapshot as the day being saved.
+      const tasks = await Task.find({ _id: { $in: ids }, tenantId: u.tenantId, assigneeId: u.employeeId, archived: false })
+        .select('title projectId').session(session)
+        .populate({ path: 'projectId', select: 'name archived', match: { tenantId: u.tenantId } }).lean();
       const saved = await changeDay(u, date, session, (all, day, current) => {
         if (revision !== undefined && revision !== (current?.updatedAt?.toISOString() || '')) fail(409, 'This timesheet changed elsewhere. Reload and try again.');
         const before = all.filter(e => e.day === day);
@@ -60,12 +62,12 @@ const saveDay = async (req, res) => {
           if (row.taskId) {
             const task = tasks.find(t => same(t._id, row.taskId));
             if (task?.projectId && !task.projectId.archived) work = { taskId: task._id, projectId: task.projectId._id, project: task.projectId.name, task: task.title };
-            else if (old) work = { taskId: old.taskId, projectId: old.projectId, project: old.project, task: old.task };
+            // A former assignee may resave their existing row alongside other work,
+            // but cannot extend it or add hours against the transferred task.
+            else if (old && (old.end || '') === (row.end || ''))
+              work = { taskId: old.taskId, projectId: old.projectId, project: old.project, task: old.task };
             else fail(403, 'Choose a task assigned to you');
           } else if (!work.task) fail(400, 'Write what you worked on');
-          // Every work entry needs notes. Older rows without notes may stay if left unchanged.
-          const unchanged = old && !old.notes && (old.start || '') === (row.start || '') && (old.end || '') === (row.end || '') && +old.hours === +time.hours;
-          if (!clean(row.notes) && !unchanged) fail(400, 'Write notes about the work you did');
           // changeDay removes the billing mark if the counted hours end up different.
           return { day, ...work, ...time, notes: clean(row.notes), billedHours: old?.billedHours };
         });
@@ -181,8 +183,9 @@ const assignedTasks = async (req, res) => {
     .select('title status projectId assigneeId')
     .populate({ path: 'projectId', select: 'name archived', match: { tenantId: u.tenantId } })
     .populate({ path: 'assigneeId', select: 'name', match: { tenantId: u.tenantId } }).sort({ createdAt: 1 }).lean();
+  const work = await loggedHours(u.tenantId, tasks.map(t => t._id));
   res.json(tasks.filter(t => t.assigneeId && t.projectId && !t.projectId.archived)
-    .map(t => ({ _id: t._id, title: t.title, status: t.status, project: t.projectId.name, employeeId: t.assigneeId._id, name: t.assigneeId.name })));
+    .map(t => ({ _id: t._id, title: t.title, status: statusOf(t, work.get(String(t._id))?.hours), project: t.projectId.name, employeeId: t.assigneeId._id, name: t.assigneeId.name })));
 };
 
 // ---------- List Validator ----------
@@ -198,7 +201,7 @@ const listTimesheets = async (req, res) => {
 
   try {
     const query = { tenantId };
-    if (!['Admin', 'Manager'].includes(role)) {
+    if (role === 'Employee') {
       query.employeeId = userEmployeeId;
     } else if (employeeId) {
       query.employeeId = employeeId;
@@ -216,7 +219,7 @@ const listTimesheets = async (req, res) => {
 
     res.json(rows);
   } catch (err) {
-    console.error('listTimesheets error:', err.name);
+    console.error('listTimesheets error:', err);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -251,7 +254,7 @@ const listAnalytics = async (req, res) => {
 
     res.json(rows);
   } catch (err) {
-    console.error('listAnalytics error:', err.name);
+    console.error('listAnalytics error:', err);
     res.status(500).json({ message: 'Server error' });
   }
 };

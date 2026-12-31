@@ -6,6 +6,9 @@
 - **Project progress (automatic):** average of its tasks, weighted by estimated hours when every task has an estimate.
 - **Project status:** becomes Completed when all its tasks are completed and returns to Active when a task is reopened or added. "On Hold" is never changed automatically.
 
+- **New screens:** Projects & tasks has My tasks / Team tasks / Projects tabs with search, project filter and grouped tables. A project opens on its own page. Timesheets has a week strip, a day log with one task picker, grouped assigned tasks, and a team table.
+- A task with saved hours shows "In Progress", including hours saved before this update.
+
 Deploy backend and frontend together. No database script is needed.
 
 # Update megvica-projects-3 (23 Dec 2026)

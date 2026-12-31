@@ -8,8 +8,9 @@ const Sheet=require('../models/Timesheet');
 const Audit=require('../models/AuditLog');
 const {authMiddleware,roleMiddleware}=require('../middlewares/auth');
 const {fail}=require('../utils/workforce');
+const {reassignTasks}=require('../utils/reassignTasks');
 const {span,changeDay,today}=require('../utils/timesheetDay');
-const {taskProgress,projectProgress,syncProjects}=require('../utils/progress');
+const {loggedHours,statusOf,taskProgress,projectProgress,syncProjects}=require('../utils/progress');
 const {statuses,priorities,same,managesAll,canManage,canWork,weekOf,upsertTaskEntry}=require('../utils/projectRules');
 const Id=mongoose.Types.ObjectId;
 const projectStates=['Planned','Active','On Hold','Completed'];
@@ -41,17 +42,6 @@ async function removeTasks(tenantId,tasks,session){
  }
  await Task.deleteMany({tenantId,_id:{$in:[...ids]}},{session});
  return hours;
-}
-// Saved timesheet hours per task.
-async function loggedHours(tenantId,taskIds){
- if(!taskIds.length)return new Map();
- const match={'entries.taskId':{$in:taskIds}};
- // Exclude unrelated weeks before expanding their entries, then filter the entries again.
- const rows=await Sheet.aggregate([
-  {$match:{tenantId,...match}},{$unwind:'$entries'},{$match:match},
-  {$group:{_id:'$entries.taskId',hours:{$sum:'$entries.hours'},approvedHours:{$sum:{$cond:[{$eq:['$status','Approved']},'$entries.hours',0]}}}}
- ]);
- return new Map(rows.map(r=>[String(r._id),r]));
 }
 const removed=tasks=>tasks.map(t=>({taskId:t._id,title:t.title,assigneeId:t.assigneeId,status:t.status}));
 async function roster(u){
@@ -109,26 +99,46 @@ router.get('/', async (req,res)=>{
   // Project progress counts every task of the project, so all viewers see the same figure.
   const all = ids.length ? await Task.find({...base, projectId:{$in:ids}})
     .select('projectId status estimatedHours archived').lean() : [];
-  const work = await loggedHours(u.tenantId, all.map(t=>t._id));
+  const work = await loggedHours(u.tenantId, all.map(t=>t._id), true);
+  // Task progress follows the work. Employee hours always follow the timesheet.
+  const teamView = new Set(projects.filter(p => companyView || canManage(u,{ownerUserId:p.ownerUserId?._id})).map(p => String(p._id)));
+  const projectHours = new Map();
+  const names = new Map(projects.flatMap(p => p.memberIds.filter(Boolean).map(m => [String(m._id),m.name])));
+  const missingNames = new Set();
   const byProject = new Map();
   for (const task of all) {
     if (task.archived) continue;
     const key = String(task.projectId);
+    const hours = projectHours.get(key) || new Map();
+    for (const row of work.get(String(task._id))?.contributors || []) {
+      if (!row.hours || (!teamView.has(key) && !same(row.employeeId,u.employeeId))) continue;
+      const id = String(row.employeeId);
+      if (!names.has(id)) missingNames.add(id);
+      hours.set(id,(hours.get(id) || 0) + row.hours);
+    }
+    projectHours.set(key,hours);
     const rows = byProject.get(key) || [];
-    rows.push({status:task.status, estimatedHours:task.estimatedHours,
+    rows.push({status:statusOf(task,work.get(String(task._id))?.hours), estimatedHours:task.estimatedHours,
       progress:taskProgress(task, work.get(String(task._id))?.hours)});
     byProject.set(key,rows);
+  }
+  if (missingNames.size) {
+    const former = await Employee.find({...base,_id:{$in:[...missingNames]}}).select('name').lean();
+    for (const e of former) names.set(String(e._id),e.name);
   }
   res.json({
     canImportMegvica:megvica.eligible(u),
     projects:projects.map(p=>{
       const rows = byProject.get(String(p._id)) || [];
       return {...p,canManage:canManage(u,{...p,ownerUserId:p.ownerUserId?._id}),
+        loggedByEmployee:[...(projectHours.get(String(p._id)) || [])].map(([employeeId,hours])=>({
+          employeeId,name:names.get(employeeId) || 'Former employee',hours
+        })),
         taskCount:rows.length,completed:rows.filter(t=>t.status==='Completed').length,progress:projectProgress(rows)};
     }),
     tasks:visible.map(t=>{
       const totals = work.get(String(t._id));
-      return {...t,progress:taskProgress(t,totals?.hours),actualHours:totals?.hours||0,approvedHours:totals?.approvedHours||0};
+      return {...t,status:statusOf(t,totals?.hours),progress:taskProgress(t,totals?.hours),actualHours:totals?.hours||0,approvedHours:totals?.approvedHours||0};
     })
   });
 });
@@ -137,7 +147,7 @@ router.get('/my-tasks',async(req,res)=>{
  // Every task assigned to this person, with no date window.
  const tasks=await Task.find({tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).select('title projectId status priority estimatedHours updatedAt').populate({path:'projectId',select:'name archived',match:{tenantId:u.tenantId}}).sort({createdAt:1}).lean();
  const open=tasks.filter(t=>t.projectId&&!t.projectId.archived),work=await loggedHours(u.tenantId,open.map(t=>t._id));
- res.json(open.map(t=>{const hours=work.get(String(t._id))?.hours||0;return {_id:t._id,title:t.title,projectId:t.projectId._id,project:t.projectId.name,status:t.status,priority:t.priority,estimatedHours:t.estimatedHours,updatedAt:t.updatedAt,actualHours:hours,progress:taskProgress(t,hours)};}));
+ res.json(open.map(t=>{const hours=work.get(String(t._id))?.hours||0;return {_id:t._id,title:t.title,projectId:t.projectId._id,project:t.projectId.name,status:statusOf(t,hours),priority:t.priority,estimatedHours:t.estimatedHours,updatedAt:t.updatedAt,actualHours:hours,progress:taskProgress(t,hours)};}));
 });
 router.post('/',leaders,async(req,res)=>{
  const u=req.user,fields=await projectInput(u,req.body);
@@ -211,23 +221,50 @@ router.post('/:id/tasks',async(req,res)=>{
  const u=req.user,p=await projectFor(u,req.params.id);if(p.archived)fail(403,'Project is not editable');
  const fields=canManage(u,p)?await taskInput(u,req.body,p):ownTaskInput(u,req.body,p);const task=await Task.create({tenantId:u.tenantId,projectId:p._id,createdBy:u._id,...fields});await syncProjects(u.tenantId,[p._id]);await audit(u,'assigned project task',{projectId:p._id,taskId:task._id,assigneeId:task.assigneeId});res.status(201).json(task);
 });
-router.put('/tasks/:id',leaders,async(req,res)=>{
- const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canManage(u,project)||project.archived||task.archived)fail(403,'Task is not editable');
- const previous=task.assigneeId, fields=await taskInput(u,req.body,project,task);
- Object.assign(task,fields);await task.save();await audit(u,'updated project task',{taskId:task._id,previousAssignee:previous,assigneeId:task.assigneeId});res.json(task);
+router.patch('/tasks/reassign', leaders, async (req,res)=>{
+ const result = await mongoose.connection.transaction(session => reassignTasks(req.user, req.body, session));
+ res.json(result);
 });
+router.put('/tasks/:id',leaders,async(req,res)=>{
+ const u=req.user,{task,project}=await taskFor(u,req.params.id);
+ if(!canManage(u,project)||project.archived||task.archived)fail(403,'Task is not editable');
+ const previous=task.assigneeId, fields=await taskInput(u,req.body,project,task);
+ if(req.body.previousAssignee!==undefined&&!same(req.body.previousAssignee,previous))
+   fail(409,'This task has been reassigned. Reload before editing it.');
+ const updated = await mongoose.connection.transaction(async session=>{
+   if (!same(previous,fields.assigneeId)) {
+     await reassignTasks(u, {tasks:[{taskId:task.id,from:String(previous)}],assigneeId:fields.assigneeId}, session, fields);
+     return Task.findOne({_id:task._id,tenantId:u.tenantId}).session(session);
+   }
+   const saved=await Task.findOneAndUpdate({_id:task._id,tenantId:u.tenantId,assigneeId:previous,archived:false},
+     {$set:fields},{new:true,runValidators:true,session});
+   if(!saved)fail(409,'This task changed. Reload before editing it.');
+   await audit(u,'updated project task',{taskId:task._id,previousAssignee:previous,assigneeId:previous},session);
+   return saved;
+ });
+ res.json(updated);
+});
+// The assignee may change between opening a task and saving its status or comment.
+async function saveCurrentTask(task) {
+ task.$where = { tenantId: task.tenantId, assigneeId: task.assigneeId, archived: false };
+ try { await task.save(); }
+ catch (e) {
+   if (e.name === 'DocumentNotFoundError') fail(409,'This task changed. Refresh the task list.');
+   throw e;
+ }
+}
 router.patch('/tasks/:id/status',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(project.archived||task.archived)fail(409,'Archived work cannot be changed');
  const status=pick(req.body.status,statuses),previous=task.status;
  if (task.historyOnly && status!=='In Review') task.historyOnly=undefined;
  task.status=status;
- await task.save();await syncProjects(u.tenantId,[project._id]);await audit(u,'updated task progress',{taskId:task._id,from:previous,to:status});res.json(task);
+ await saveCurrentTask(task);await syncProjects(u.tenantId,[project._id]);await audit(u,'updated task progress',{taskId:task._id,from:previous,to:status});res.json(task);
 });
 router.post('/tasks/:id/comments',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(project.archived||task.archived)fail(409,'Archived work cannot be changed');
  const note=text(req.body.text||'',2000),attachment=text(req.body.attachment||'',1000);if(!note&&!attachment)fail(400,'Enter a comment or attachment link');
  if(attachment&&!/^https?:\/\//i.test(attachment))fail(400,'Use a valid HTTP(S) attachment link');
- const account=await User.findOne({_id:u._id,tenantId:u.tenantId}).select('name');task.comments.push({authorId:u._id,authorName:account.name,text:note,attachment});await task.save();await audit(u,'commented on task',{taskId:task._id});res.json(task);
+ const account=await User.findOne({_id:u._id,tenantId:u.tenantId}).select('name');task.comments.push({authorId:u._id,authorName:account.name,text:note,attachment});await saveCurrentTask(task);await audit(u,'commented on task',{taskId:task._id});res.json(task);
 });
 router.get('/tasks/:id/history',async(req,res)=>{
  const u=req.user,{task}=await taskFor(u,req.params.id);
@@ -261,7 +298,6 @@ router.put('/tasks/:id/worklog',async(req,res)=>{
  const u=req.user,{task,project}=await taskFor(u,req.params.id);if(!canWork(u,task)||project.archived||task.archived)fail(403,'Only the assigned employee can log work');
  weekOf(req.body.date);
  const {start,end}=req.body,{hours}=span(start,end),notes=text(req.body.notes||'',2000);
- if(!notes)fail(400,'Write notes about the work you did');
  try{
  const result=await mongoose.connection.transaction(async session=>{
   const fresh=await Task.findOne({_id:task._id,tenantId:u.tenantId,assigneeId:u.employeeId,archived:false}).session(session);if(!fresh||!await Project.exists({_id:project._id,tenantId:u.tenantId,archived:false}).session(session))fail(409,'Task or project changed');

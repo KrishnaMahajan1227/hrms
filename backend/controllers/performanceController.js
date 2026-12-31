@@ -172,7 +172,7 @@ const createCycle = async (req, res) => {
 
     res.status(201).json(cycle);
   } catch (e) {
-    console.error('createCycle', e.name);
+    console.error('createCycle', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -183,7 +183,7 @@ const listCycles = async (req, res) => {
     const rows = await ReviewCycle.find({ tenantId }).sort({ createdAt: -1 }).lean();
     res.json(rows);
   } catch (e) {
-    console.error('listCycles', e.name);
+    console.error('listCycles', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -210,7 +210,7 @@ const openCycle = async (req, res) => {
 
     res.json(cycle);
   } catch (e) {
-    console.error('openCycle', e.name);
+    console.error('openCycle', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -237,7 +237,7 @@ const moveToCalibration = async (req, res) => {
 
     res.json(cycle);
   } catch (e) {
-    console.error('moveToCalibration', e.name);
+    console.error('moveToCalibration', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -266,7 +266,7 @@ const closeCycle = async (req, res) => {
 
     res.json(cycle);
   } catch (e) {
-    console.error('closeCycle', e.name);
+    console.error('closeCycle', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -293,7 +293,7 @@ const generateReviews = async (req, res) => {
     } })));
     res.json({ created: result.upsertedCount });
   } catch (e) {
-    console.error('generateReviews', e.name);
+    console.error('generateReviews', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -337,7 +337,7 @@ const addPeers = async (req, res) => {
 
     res.json(rev);
   } catch (e) {
-    console.error('addPeers', e.name);
+    console.error('addPeers', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -439,7 +439,7 @@ const finalize = async (req, res) => {
 
     res.json({ review: rev, selfScore, mgrScore });
   } catch (e) {
-    console.error('finalize', e.name);
+    console.error('finalize', e);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -460,7 +460,7 @@ const distribution = async (req, res) => {
     ]);
     res.json(rows);
   } catch (e) {
-    console.error('distribution', e.name);
+    console.error('distribution', e);
     res.status(500).json({ message: 'Server error' });
   }
 };

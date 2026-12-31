@@ -8,10 +8,3 @@
 
 .password-field{display:grid;gap:.3rem}.password-entry{display:flex;gap:.5rem;align-items:stretch}.password-entry input{flex:1;min-width:0}.password-entry button{flex:0 0 auto}.password-help{font-size:.85rem;color:#48615d}.password-field:has(input[aria-invalid=true]) .password-help{color:#962f21}
 .platform-totals,.company-counts{display:flex;gap:clamp(12px,3vw,36px);flex-wrap:wrap;margin:12px 0 20px}.company-counts div,.platform-totals div{display:grid}.company-counts dt,.platform-totals dt{font-size:.83rem;font-weight:500;color:#47615d}.company-counts dd,.platform-totals dd{font-weight:650;font-size:1.15rem;margin:0}.platform-totals dd{font-size:1.6rem}.platform .danger-action{background:#91382e}.platform-message code{user-select:all}
-
-.platform .platform-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
-.platform .platform-tabs button[aria-current='page'] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
-.platform .platform-table { width: 100%; border-collapse: collapse; }
-.platform .platform-table th, .platform .platform-table td { text-align: left; padding: 8px; border-bottom: 1px solid #8884; }
-
-.platform > .platform-panel { margin-bottom: 16px; }

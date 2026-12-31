@@ -56,7 +56,6 @@ const authMiddleware = async (req, res, next) => {
   const weeklyOffs = resolveWeeklyOffs(user.companies[0]);
   delete user.profiles;
   delete user.companies;
-  if (user.role !== 'Superadmin') await require('../utils/leaveYear').ensureLeaveYear(user.tenantId);
   req.user = { ...user, modules:require('../utils/workforce').effectiveModules(user),
     employeeId:employee?._id || null, location:employee?.location || '', weeklyOffs };
   next();

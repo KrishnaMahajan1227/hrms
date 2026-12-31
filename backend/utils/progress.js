@@ -1,6 +1,27 @@
 // Progress is never typed by hand. It comes from task status and the hours saved in timesheets.
 const Project = require('../models/Project');
 const Task = require('../models/ProjectTask');
+const Sheet = require('../models/Timesheet');
+
+// Saved timesheet hours per task.
+async function loggedHours(tenantId, taskIds, byEmployee = false) {
+  if (!taskIds.length) return new Map();
+  const match = { 'entries.taskId': { $in: taskIds } };
+  // Exclude unrelated weeks before expanding their entries, then filter the entries again.
+  const rows = await Sheet.aggregate([
+    { $match: { tenantId, ...match } }, { $unwind: '$entries' }, { $match: match },
+    { $group: { _id: byEmployee ? { task: '$entries.taskId', employee: '$employeeId' } : '$entries.taskId', hours: { $sum: '$entries.hours' },
+      approvedHours: { $sum: { $cond: [{ $eq: ['$status', 'Approved'] }, '$entries.hours', 0] } } } },
+    ...(byEmployee ? [{ $group: {
+      _id: '$_id.task', hours: { $sum: '$hours' }, approvedHours: { $sum: '$approvedHours' },
+      contributors: { $push: { employeeId: '$_id.employee', hours: '$hours' } },
+    } }] : []),
+  ]);
+  return new Map(rows.map(r => [String(r._id), r]));
+}
+
+// A task with saved time has started, even if nobody changed its status.
+const statusOf = (task, hours = 0) => (task.status === 'To Do' && hours > 0 ? 'In Progress' : task.status);
 
 // Completed is 100%. An open task never shows 100%, however many hours it takes.
 function taskProgress(task, hours = 0) {
@@ -44,4 +65,4 @@ async function startWorkedTasks(tenantId, employeeId, taskIds, session) {
   await syncProjects(tenantId, tasks.map(t => t.projectId), session);
 }
 
-module.exports = { taskProgress, projectProgress, syncProjects, startWorkedTasks };
+module.exports = { loggedHours, statusOf, taskProgress, projectProgress, syncProjects, startWorkedTasks };

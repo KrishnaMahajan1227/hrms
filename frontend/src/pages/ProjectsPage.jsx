@@ -7,8 +7,11 @@ import useQuietRefresh from "../components/useQuietRefresh";
 import ProtectedRoute from "../components/ProtectedRoute";
 import "../styles/projects.css";
 import ProjectDialog from "../components/ProjectDialog";
+import ReassignDialog from "../components/ReassignDialog";
 import MegvicaSetup from "../components/MegvicaSetup";
 import ProjectTimeline from "../components/ProjectTimeline";
+import { TaskTable, ProjectList } from "../components/TaskTable";
+import "../styles/work.css";
 import { LogHours, BillingPanel } from "../components/WorkLog";
 
 const api = apiBase + "/api/projects";
@@ -24,6 +27,8 @@ const today = () => {
 };
 const date = (v) => v?.slice(0, 10) || "";
 const id = (v) => v?._id || v || "";
+const niceDate = (v) => new Date(date(v) + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const initials = (name = "") => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const initialProject = {
   name: "",
   description: "",
@@ -51,31 +56,23 @@ function Workspace() {
     [managers, setManagers] = useState([]),
     [active, setActive] = useState(params.get("project") || ""),
     [view, setView] = useState("list"),
-    [mine, setMine] = useState(
-      user.role === "Employee" || params.get("mine") === "1",
-    ),
-    [query, setQuery] = useState(""),
     [form, setForm] = useState(null),
     [detail, setDetail] = useState(params.get("task") || ""),
+    [tab, setTab] = useState(user.employeeId && (user.role === "Employee" || params.get("mine") === "1") ? "mine" : "projects"),
     [history, setHistory] = useState([]),
     [busy, setBusy] = useState(false),
     [loaded, setLoaded] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
-  const [projectSearch, filterProjects] = useState("");
+  const [transfer, setTransfer] = useState(null);
   const [log, setLog] = useState(null);
   const leader = ["Admin", "Manager"].includes(user.role);
   async function refresh(signal) {
-    const { data: d } = await axios.get(api, { signal });
+    const { data: d } = await axios.get(api, { signal, fresh: true });
     if (signal?.aborted) return;
     setData(d);
-    const openWork = new Set(d.tasks.filter(t=>t.status!=="Completed" && !t.archived).map(t=>t.projectId));
-    setActive((a) =>
-      d.projects.some((p) => p._id === a)
-        ? a
-        : d.projects.find((p) => !p.archived && openWork.has(p._id))?._id ||
-          d.projects.find((p) => !p.archived)?._id || d.projects[0]?._id || "",
-    );
+    // No project selected means the overview.
+    setActive((a) => (d.projects.some((p) => p._id === a) ? a : ""));
     setLoaded(true);
   }
   useEffect(() => {
@@ -93,7 +90,7 @@ function Workspace() {
         .catch((e) => !c.signal.aborted && setError(err(e)));
     return () => c.abort();
   }, [user._id, leader]);
-  useQuietRefresh(() => refresh().catch(() => {}), loaded && !form && !busy && !log);
+  useQuietRefresh(() => refresh().catch(() => {}), loaded && !form && !busy && !log && !transfer);
   const selected = data.tasks.find((t) => t._id === detail);
   const historyAllowed = Boolean(selected && (
     id(selected.assigneeId) === user.employeeId ||
@@ -110,7 +107,7 @@ function Workspace() {
         if (!c.signal.aborted) setError("Could not load task history.");
       });
     return () => c.abort();
-  }, [detail, historyAllowed]);
+  }, [detail, historyAllowed, selected?.updatedAt]);
   const projectEdit=useCallback((p)=>{
     setForm({
       kind: "project",
@@ -137,28 +134,43 @@ function Workspace() {
       setParams({}, { replace: true });
     }
   }, [leader, loaded, params, projectEdit, setParams]);
-  const myWork = data.tasks.filter(
-    (t) =>
-      id(t.assigneeId) === user.employeeId &&
-      t.status !== "Completed" &&
-      !t.archived &&
-      data.projects.some((p) => p._id === t.projectId && !p.archived),
-  );
+  const liveProjects = data.projects.filter((p) => !p.archived);
+  const liveTasks = data.tasks.filter((t) => !t.archived && liveProjects.some((p) => p._id === t.projectId));
+  const myTasks = liveTasks.filter((t) => id(t.assigneeId) === user.employeeId);
+  const seesAll = leader || user.role === "HR";
   const project = data.projects.find((p) => p._id === (selected?.projectId || active));
   const allTasks = data.tasks.filter(
     (t) => t.projectId === project?._id && !t.archived,
   );
-  const tasks = allTasks.filter(
-    (t) =>
-      (!mine || id(t.assigneeId) === user.employeeId) &&
-      (!query ||
-        [t.title, t.assigneeId?.name, t.description]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.toLowerCase())),
-  );
+  const tasks = allTasks;
   const canManage = Boolean(project?.canManage && !project.archived);
-  const canChange = (t) => canManage || id(t.assigneeId) === user.employeeId;
+  const canChange = (t) => data.projects.some(p => p._id === t.projectId && !p.archived &&
+    (p.canManage || id(t.assigneeId) === user.employeeId));
+  const logged = new Map((project?.loggedByEmployee || []).map(e => [e.employeeId, e]));
+  const teamHours = project?.canManage || user.role === 'HR';
+  const workload = new Map([...logged].map(([key, e]) => [key, e.name]));
+  for (const t of tasks) workload.set(id(t.assigneeId), t.assigneeId?.name || 'Unassigned');
+  function reviewTransfer(rows, clear) {
+    setError('');
+    setMessage('');
+    setTransfer({ rows, clear });
+  }
+  async function reassign(payload) {
+    setBusy(true);
+    try {
+      const { data: result } = await axios.patch(api + '/tasks/reassign', payload);
+      transfer.clear?.();
+      setTransfer(null);
+      setMessage(result.count + (result.count === 1 ? ' task' : ' tasks') + ' reassigned to ' + result.name + '.');
+      // A refresh failure after a successful transfer should never invite a second submission.
+      await refresh().catch(() => setError('Tasks reassigned. Refresh to see the latest list.'));
+    } catch (e) {
+      await refresh().catch(() => {});
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  }
   // Only a project has a timeline; its tasks do not.
   const daysLeft = project ? Math.round((Date.parse(date(project.dueDate)) - Date.parse(today())) / 86400000) : 0;
   const late = daysLeft < 0 && project?.progress < 100;
@@ -188,6 +200,7 @@ function Workspace() {
         ? {
             ...t,
             assigneeId: id(t.assigneeId),
+            previousAssignee: id(t.assigneeId),
             parentId: id(t.parentId),
           }
         : {
@@ -199,6 +212,13 @@ function Workspace() {
             parentId,
           },
     });
+  }
+  function open(projectId) {
+    setActive(projectId);
+    setDetail("");
+    setForm(null);
+    setView("list");
+    window.scrollTo(0, 0);
   }
   async function save(e) {
     e.preventDefault();
@@ -229,13 +249,14 @@ function Workspace() {
             title: values.title,
             description: values.description,
             assigneeId: values.assigneeId,
+            previousAssignee: values.previousAssignee,
             priority: values.priority,
             estimatedHours: values.estimatedHours,
             parentId: values.parentId,
           };
     const r = await act(
       () => axios[id ? "put" : "post"](target, payload),
-      kind === "project" ? "Project saved" : "Task assigned",
+      kind === "project" ? "Project saved" : id && values.previousAssignee !== values.assigneeId ? "Task reassigned" : "Task assigned",
     );
     if (r) {
       if (kind === "project") setActive(r.data._id);
@@ -243,7 +264,7 @@ function Workspace() {
     }
   }
   async function status(t, next) {
-    if (!canChange(t) || project.archived) return;
+    if (!canChange(t)) return;
     await act(
       () =>
         axios.patch(api + "/tasks/" + t._id + "/status", {
@@ -268,23 +289,12 @@ function Workspace() {
     );
     if (r) setDetail("");
   }
-  const stats = [
-    ["Tasks", allTasks.length],
-    ["Completed", allTasks.filter((t) => t.status === "Completed").length],
-    project?.status === "Completed" || project?.progress === 100
-      ? ["Deadline", date(project?.dueDate)]
-      : [late ? "Days overdue" : "Days left", Math.abs(daysLeft)],
-    [
-      "Logged hours",
-      allTasks.reduce((s, t) => s + t.actualHours, 0).toFixed(1),
-    ],
-  ];
   return (
-    <section className="pm-page">
-      <header className="pm-heading">
+    <section className="pm-page wk">
+      <header className="pm-heading wk-title">
         <div>
           <h1>Projects & tasks</h1>
-          <p>Plan work, track progress and log hours in one place.</p>
+          <p>{user.role === "Employee" ? "Your tasks and projects." : "Projects, team tasks and progress."}</p>
         </div>
         <div className="pm-actions">
           {user.employeeId && (
@@ -297,12 +307,8 @@ function Workspace() {
           <>
             {data.canImportMegvica && <MegvicaSetup disabled={busy || !!form}
               onApplied={async (crmId) => {
-                setActive(crmId);
-                setDetail("");
-                setMine(false);
-                setQuery("");
-                filterProjects("");
                 await refresh();
+                open(crmId);
               }}
             />}
             <button className="pm-primary" onClick={() => projectEdit()}>
@@ -331,157 +337,83 @@ function Workspace() {
           {message}
         </p>
       )}
-      {myWork.length > 0 && (
-        <details className="pm-my-work" open>
-          <summary>My work ({myWork.length})</summary>
-          <ul>
-            {myWork.map((t) => (
-              <li key={t._id}>
-                <div>
-                  <button className="pm-link" onClick={() => { setActive(t.projectId); setDetail(t._id); }}>{t.title}</button>
-                  <small>{data.projects.find((p) => p._id === t.projectId)?.name}</small>
-                </div>
-                <span className="pm-chip">{t.progress}% done</span>
-                <select aria-label={"Status of " + t.title} data-v={t.status} value={t.status} disabled={busy}
-                  onChange={(e) => act(() => axios.patch(api + "/tasks/" + t._id + "/status", { status: e.target.value }), "Task updated")}>
-                  {states.map((s) => <option key={s}>{s}</option>)}
-                </select>
-                <span>{t.actualHours.toFixed(1)}h logged</span>
-                <button onClick={() => setLog({ taskId: t._id })}>Log hours</button>
-              </li>
+      {!project && !loaded && <p role="status">{error ? "Project list unavailable. Use Retry above." : "Opening projects…"}</p>}
+      {!active && loaded && (
+        <>
+          <nav className="wk-tabs" aria-label="Projects view">
+            {[
+              ...(user.employeeId ? [["mine", "My tasks", myTasks.filter((t) => t.status !== "Completed").length]] : []),
+              ...(seesAll ? [["all", "Team tasks", liveTasks.filter((t) => t.status !== "Completed").length]] : []),
+              ["projects", "Projects", liveProjects.length],
+            ].map(([key, label, count]) => (
+              <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label} <span>{count}</span></button>
             ))}
-          </ul>
-        </details>
-      )}
-      <div className="pm-layout">
-        <aside className="pm-sidebar">
-          <h2>Projects</h2>
-          {data.projects.length > 3 && (
-            <input
-              className="project-filter"
-              type="search"
-              aria-label="Find a project"
-              placeholder="Find project"
-              value={projectSearch}
-              onChange={(e) => filterProjects(e.target.value)}
-            />
+          </nav>
+          {tab === "projects" ? (
+            <ProjectList projects={data.projects} today={today()} onOpen={open} />
+          ) : (
+            <TaskTable key={tab} tasks={tab === "mine" ? myTasks : liveTasks} projects={liveProjects} group="project"
+              people={tab === "all"} userEmployeeId={user.employeeId} busy={busy}
+              onReassign={leader && tab === "all" ? reviewTransfer : undefined}
+              onOpen={setDetail} onOpenProject={open} onStatus={status} onLog={(t) => setLog({ taskId: t._id })} />
           )}
-          {data.projects
-            .filter((p) =>
-              p.name.toLowerCase().includes(projectSearch.trim().toLowerCase()),
-            )
-            .map((p) => (
-              <button
-                className={
-                  p._id === project?._id ? "pm-project active" : "pm-project"
-                }
-                key={p._id}
-                onClick={() => {
-                  setActive(p._id);
-                  setDetail("");
-                  setForm(null);
-                }}
-              >
-                <strong>{p.name}</strong>
-                <small>
-                  {p.archived
-                    ? "Archived"
-                    : p.ownerUserId?.name || "Project manager"}{" "}
-                  · {p.progress}%
-                </small>
-                <progress value={p.progress} max="100" />
+        </>
+      )}
+      {active && project && (
+        <section aria-label="Project workspace">
+          <div className="wk-crumb">
+            <button className="wk-link" onClick={() => { setActive(""); setTab("projects"); }}>← All projects</button>
+            <select aria-label="Switch project" value={project._id} onChange={(e) => open(e.target.value)}>
+              {data.projects.map((p) => <option key={p._id} value={p._id}>{p.name}{p.archived ? " (archived)" : ""}</option>)}
+            </select>
+          </div>
+          <div className="wk-card wk-head">
+            <div className="wk-head-top">
+              <div>
+                <h2>{project.name}</h2>
+                <p className="wk-meta">
+                  <span className="wk-badge" data-v={project.status || "Active"}>{project.status || "Active"}</span>
+                  <span className="wk-badge" data-v={project.priority}>{project.priority} priority</span>
+                  <span>{niceDate(project.startDate)} – {niceDate(project.dueDate)}</span>
+                  <span>{project.ownerUserId?.name}</span>
+                  {project.client && <span>{project.client}</span>}
+                </p>
+              </div>
+              <div className="pm-actions">
+                {project.canManage && (
+                  <button className="pm-danger" disabled={busy} onClick={() => remove("project", project)}>Delete</button>
+                )}
+                {project.canManage && <button onClick={() => projectEdit(project)}>Edit project</button>}
+                {canManage && <button className="pm-primary" onClick={() => taskEdit()}>+ Add task</button>}
+              </div>
+            </div>
+            {project.description && <p className="wk-desc">{project.description}</p>}
+            <dl className="wk-stats">
+              <div className="wide"><dt>Progress</dt><dd><progress max="100" value={project.progress} aria-label="Project progress" /> {project.progress}%</dd></div>
+              <div><dt>Tasks done</dt><dd>{project.completed} / {project.taskCount}</dd></div>
+              {project.status === "Completed" || project.progress === 100
+                ? <div><dt>Deadline</dt><dd>{niceDate(project.dueDate)}</dd></div>
+                : <div className={late ? "late" : ""}><dt>{late ? "Days overdue" : "Days left"}</dt><dd>{Math.abs(daysLeft)}</dd></div>}
+              <div><dt>{teamHours ? "Hours logged" : "My hours"}</dt><dd>{[...logged.values()].reduce((s, e) => s + e.hours, 0).toFixed(1)}</dd></div>
+              <div><dt>Team</dt><dd className="wk-team" title={(project.memberIds || []).filter(Boolean).map((p) => p.name).join(", ")}>
+                {(project.memberIds || []).filter(Boolean).slice(0, 5).map((p) => <i key={p._id}>{initials(p.name)}</i>)}
+                {(project.memberIds || []).length > 5 && <i>+{project.memberIds.length - 5}</i>}
+              </dd></div>
+            </dl>
+          </div>
+          <nav className="wk-tabs" aria-label="Task view">
+            {["list", "board", "timeline", "workload", ...(project.canManage ? ["billing"] : [])].map((v) => (
+              <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
+                {{ list: "Tasks", board: "Board", timeline: "Timeline", workload: "Team workload", billing: "Hours & billing" }[v]}
               </button>
             ))}
-          {loaded && !data.projects.length && <p>No projects yet.</p>}
-        </aside>
-        <section className="pm-content" aria-label="Project workspace">
-          {project ? (
-            <>
-              <div className="pm-project-head">
-                <div>
-                  <h2>{project.name}</h2>
-                  <div className="pm-chips">
-                    <span className="pm-chip" data-v={project.status || "Active"}>{project.status || "Active"}</span>
-                    <span className="pm-chip" data-v={project.priority}>{project.priority} priority</span>
-                    <span className={late ? "pm-chip pm-late" : "pm-chip"}>{date(project.startDate)} to {date(project.dueDate)}</span>
-                    {project.client && <span className="pm-chip">{project.client}</span>}
-                  </div>
-                  {project.description && <p>{project.description}</p>}
-                  <div className="pm-chips" aria-label="Team">
-                    {(project.memberIds || []).filter(Boolean).map((p) => (
-                      <span className="pm-person" key={p._id}>{p.name}</span>
-                    ))}
-                  </div>
-                  <div className="pm-overall">
-                    <progress max="100" value={project.progress} aria-label="Project progress" />
-                    <strong>{project.progress}% complete</strong>
-                  </div>
-                </div>
-                <div className="pm-actions">
-                  {project.canManage && (
-                    <button onClick={() => projectEdit(project)}>
-                      Edit project
-                    </button>
-                  )}
-                  {project.canManage && (
-                    <button
-                      className="pm-danger"
-                      disabled={busy}
-                      onClick={() => remove("project", project)}
-                    >
-                      Delete project
-                    </button>
-                  )}
-                  {canManage && (
-                    <button className="pm-primary" onClick={() => taskEdit()}>
-                      + Add task
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="pm-stats">
-                {stats.map(([label, value]) => (
-                  <div key={label}>
-                    <small>{label}</small>
-                    <strong>{value}</strong>
-                  </div>
-                ))}
-              </div>
-              <div className="pm-toolbar">
-                <div className="pm-toggle">
-                  {["list", "board", "timeline", "workload", ...(project.canManage ? ["billing"] : [])].map((v) => (
-                    <button
-                      key={v}
-                      aria-pressed={view === v}
-                      onClick={() => setView(v)}
-                    >
-                      {v === "billing"
-                        ? "Hours & billing"
-                        : v === "board"
-                        ? "Board"
-                        : v === "list"
-                          ? "List"
-                          : v === "timeline"
-                            ? "Timeline"
-                          : "Team workload"}
-                    </button>
-                  ))}
-                </div>
-                <label className="pm-mine">
-                  <input
-                    type="checkbox"
-                    checked={mine}
-                    onChange={(e) => setMine(e.target.checked)}
-                  />{" "}
-                  My tasks
-                </label>
-                <input
-                  aria-label="Search tasks"
-                  placeholder="Search tasks"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
+          </nav>
+          {view === "list" && (
+            <TaskTable key={project._id} tasks={allTasks} projects={[project]} group={seesAll || project.canManage ? "person" : "none"}
+              people={seesAll || project.canManage} userEmployeeId={user.employeeId} busy={busy}
+              onReassign={canManage ? reviewTransfer : undefined}
+              onOpen={setDetail} onStatus={status} onLog={(t) => setLog({ taskId: t._id })} />
+          )}
               {view === "board" && (
                 <div className="pm-board">
                   {states.map((s) => (
@@ -538,59 +470,12 @@ function Workspace() {
                   ))}
                 </div>
               )}
-              {view === "list" && (
-                <div className="pm-table pm-list">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Task</th>
-                        <th>Assigned to</th>
-                        <th>Status</th>
-                        <th>Progress</th>
-                        <th>Hours</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tasks.map((t) => (
-                        <tr key={t._id}>
-                          <td>
-                            <button
-                              className="pm-link"
-                              onClick={() => setDetail(t._id)}
-                            >
-                              {t.title}
-                            </button>
-                            {t.selfAdded && <span className="pm-chip">Self-added</span>}
-                          </td>
-                          <td data-label="Assigned to">{t.assigneeId?.name || "Unassigned"}</td>
-                          <td data-label="Status">
-                            {canChange(t) && !project.archived ? (
-                              <select aria-label={"Status of " + t.title} data-v={t.status} value={t.status} disabled={busy}
-                                onChange={(e) => status(t, e.target.value)}>
-                                {states.map((s) => <option key={s}>{s}</option>)}
-                              </select>
-                            ) : (
-                              <span className="pm-chip" data-v={t.status}>{t.status}</span>
-                            )}
-                          </td>
-                          <td data-label="Progress">
-                            <progress max="100" value={t.progress} /> {t.progress}%
-                          </td>
-                          <td data-label="Hours">
-                            {t.actualHours.toFixed(1)} / {t.estimatedHours}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {!tasks.length && <p>{allTasks.length ? "No tasks match your search or filter." : canManage ? "No tasks yet. Choose “+ Add task” to assign the first one." : "No tasks yet."}</p>}
-                </div>
-              )}
-              {view === "timeline" && (
-                <ProjectTimeline projects={data.projects.filter((p) => !p.archived)} activeId={project._id} today={today()}
-                  onOpen={(next) => { setActive(next); setDetail(""); }} />
-              )}
-              {view === "billing" && project.canManage && <BillingPanel key={project._id} projectId={project._id} />}
+          {view === "timeline" && (
+            <div className="wk-card pad">
+              <ProjectTimeline projects={liveProjects} activeId={project._id} today={today()} onOpen={open} />
+            </div>
+          )}
+          {view === "billing" && project.canManage && <div className="wk-card pad"><BillingPanel key={project._id} projectId={project._id} /></div>}
               {view === "workload" && (
                 <div className="pm-table">
                   <table>
@@ -604,14 +489,7 @@ function Workspace() {
                       </tr>
                     </thead>
                     <tbody>
-                      {[
-                        ...new Map(
-                          tasks.map((t) => [
-                            id(t.assigneeId),
-                            t.assigneeId?.name,
-                          ]),
-                        ).entries(),
-                      ].map(([key, name]) => {
+                      {[...workload].map(([key, name]) => {
                         const rows = tasks.filter(
                           (t) => id(t.assigneeId) === key,
                         );
@@ -634,9 +512,7 @@ function Workspace() {
                               {rows.reduce((s, t) => s + t.estimatedHours, 0)}
                             </td>
                             <td>
-                              {rows
-                                .reduce((s, t) => s + t.actualHours, 0)
-                                .toFixed(1)}
+                              {(logged.get(key)?.hours || 0).toFixed(1)}
                             </td>
                           </tr>
                         );
@@ -645,34 +521,12 @@ function Workspace() {
                   </table>
                 </div>
               )}
-            </>
-          ) : (
-            <div className="pm-empty">
-              {!loaded ? (
-                error ? "Project list unavailable. Use Retry above." : "Opening projects…"
-              ) : data.projects.length ? (
-                "Select a project to see its tasks."
-              ) : leader ? (
-                <>
-                  <h2>Start your first project</h2>
-                  <p>Choose the team and deadline, then assign tasks.</p>
-                  <button className="pm-primary" onClick={() => projectEdit()}>
-                    Create project
-                  </button>
-                </>
-              ) : (
-                <>
-                  <h2>No projects assigned yet</h2>
-                  <p>
-                    Projects will appear here when your manager adds you to the
-                    team.
-                  </p>
-                </>
-              )}
-            </div>
-          )}
         </section>
-      </div>
+      )}
+      {transfer && (
+        <ReassignDialog tasks={transfer.rows} projects={data.projects} roster={people} busy={busy}
+          close={() => setTransfer(null)} submit={reassign} />
+      )}
       {log && (
         <LogHours start={log} data={data} employeeId={user.employeeId} close={() => setLog(null)}
           done={async (msg) => { setLog(null); setMessage(msg); await refresh().catch((e) => setError(err(e))); }} />
@@ -763,6 +617,7 @@ function Workspace() {
                       "Assigned to",
                       <select
                         required
+                        disabled={form.values.status === "Completed" || project.status === "Completed"}
                         value={form.values.assigneeId}
                         onChange={(e) => update("assigneeId", e.target.value)}
                       >
@@ -895,7 +750,7 @@ function Workspace() {
           </form>
         </ProjectDialog>
       )}
-      {selected && project && !form && (
+      {selected && project && !form && !transfer && (
         <ProjectDialog close={() => setDetail("")}>
           <section className="pm-modal">
             <header>
@@ -936,8 +791,11 @@ function Workspace() {
               {canManage && (
                 <div className="pm-actions">
                   <button onClick={() => taskEdit(selected)}>
-                    Edit / reassign
+                    Edit task
                   </button>
+                  {!selected.archived && selected.assigneeId?._id && selected.status !== "Completed" && project.status !== "Completed" && (
+                    <button disabled={busy} onClick={() => reviewTransfer([selected])}>Reassign</button>
+                  )}
                   {!selected.parentId && (
                     <button onClick={() => taskEdit(null, selected._id)}>
                       + Subtask
@@ -1001,7 +859,7 @@ function Workspace() {
                   <summary>Activity history</summary>
                   {history.map((h) => (
                     <p key={h._id}>
-                      {h.action} · {h.userId?.name} ·{" "}
+                      {h.details?.fromName && h.details?.toName ? 'Reassigned from ' + h.details.fromName + ' to ' + h.details.toName : h.action} · {h.userId?.name} ·{" "}
                       {new Date(h.createdAt).toLocaleString()}
                     </p>
                   ))}
